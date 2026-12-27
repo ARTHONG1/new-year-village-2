@@ -7,8 +7,9 @@ import {mkdirSync,readdirSync,writeFileSync} from 'node:fs'
 import {capacity,channel} from '../src/together.js'
 const root=homedir()+'/Library/VibeCoding/AgentTools/playwright/'
 function load(){try{return createRequire(import.meta.url)('playwright-core')}catch{return createRequire(root+readdirSync(root).filter(x=>!x.startsWith('.')).sort().pop()+'/node_modules/')('playwright-core')}}
-const dawn=process.argv[2]==='sunrise'
-const url='http://127.0.0.1:5192/',ws='ws://127.0.0.1:8787'+channel,out='.shots/winter/'+(dawn?'crowd-sunrise':'crowd')
+const repeat=process.argv[2]==='match',dawn=repeat||process.argv[2]==='sunrise'
+const base='http://127.0.0.1:5192/',url=repeat&&process.argv[3]==='before'?base+'.shots/optics/baseline/':base
+const ws='ws://127.0.0.1:8787'+channel,out=repeat?'.shots/optics/'+process.argv[3]+'/crowd-fixed':'.shots/winter/'+(dawn?'crowd-sunrise':'crowd')
 mkdirSync(out,{recursive:true})
 const browser=await load().chromium.launch({channel:'chrome',args:['--enable-gpu','--ignore-gpu-blocklist']})
 const report={chrome:browser.version(),url,ws,renderers:1,clock:dawn?'2027-01-01T07:45:00+09:00':'current',profiles:[]}
@@ -28,14 +29,15 @@ async function labels(page){
  assert(boxes.length>=2);return boxes.length
 }
 try{
- for(const [name,width,height] of [['pc',1440,810],['phone',390,844],['wide',844,390]]){
-  const mobile=name!=='pc',page=await browser.newPage({viewport:{width,height},deviceScaleFactor:mobile?3:1,isMobile:mobile,hasTouch:mobile})
+ for(const [name,width,height] of [['pc',1440,810],...(repeat?[['compact',1366,768]]:[]),['phone',390,844],['wide',844,390]]){
+  const mobile=width<1000,page=await browser.newPage({viewport:{width,height},deviceScaleFactor:mobile?3:1,isMobile:mobile,hasTouch:mobile})
   const result={name,width,height,mobileEmulated:mobile,issues:[],requests:[],sockets:0};report.profiles.push(result)
   page.on('console',m=>{if(['warning','error'].includes(m.type()))result.issues.push(m.text().slice(0,1000))})
   page.on('pageerror',e=>result.issues.push(e.message));page.on('request',r=>result.requests.push(r.url()))
   page.on('websocket',s=>{if(s.url()!==ws)result.issues.push('unexpected socket');result.sockets++})
   const snap=id=>page.screenshot({path:`${out}/${name}-${id}.jpg`,quality:95,scale:'css'})
-  if(dawn)await page.clock.setFixedTime(new Date(report.clock))
+  if(repeat)await page.addInitScript(t=>{window.abTime=t;Date.now=()=>window.abTime},Date.parse(report.clock))
+  else if(dawn)await page.clock.setFixedTime(new Date(report.clock))
   await page.goto(url);assert.equal(page.url(),url)
   await page.getByRole('button',{name:'여자',exact:true}).click()
   await page.waitForFunction(()=>__homi.square.ready&&__homi.view.home.root.visible,null,{timeout:8000})
@@ -81,6 +83,21 @@ try{
   assert.deepEqual(result.scenery,{...result.alone,sun:dawn?result.alone.sun:result.scenery.sun})
   assert(!result.scenery.home&&!result.scenery.actors&&!result.scenery.labels)
   await snap('scenery');await page.keyboard.press('v');await frames(page,10)
+  // Fixed solar clock only. Identical 396 degree camera path per 240 completed frames.
+  if(repeat){
+   result.turn=await page.evaluate(async()=>{
+    const h=__homi,ms=[],step=()=>new Promise(requestAnimationFrame),yaw=h.p.yaw,time0=Date.now()
+    const start=h.frames,t0=performance.now();let prev=t0,calls=0,triangles=0
+    for(let i=1;i<=240;i++){
+     window.abTime=time0+Math.floor(i*1000/60);h.p.yaw=yaw+1.1*Math.PI*2*i/240
+     const n=h.frames;do{await step()}while(h.frames===n)
+     const t=performance.now(),r=h.renderer.info.render;ms.push(t-prev);prev=t
+     calls=Math.max(calls,r.calls);triangles=Math.max(triangles,r.triangles)
+    }
+    const frames=h.frames-start,sorted=[...ms].sort((a,b)=>a-b)
+    return {frames,deg:Math.round((h.p.yaw-yaw)*180/Math.PI),fps:+(frames*1000/(prev-t0)).toFixed(2),p95:+sorted[227].toFixed(2),max:+sorted.at(-1).toFixed(2),over50:ms.filter(x=>x>50).length,calls,triangles,people:h.square.others.size+1,quality:h.quality,intervals:ms.map(x=>+x.toFixed(2))}
+   });assert(result.turn.frames===240&&result.turn.deg===396&&result.turn.people===capacity)
+  }
   // The clock shim also affects RAF: report timings only from native Chrome.
   if(!dawn){
    await page.keyboard.down('e')
@@ -98,7 +115,7 @@ try{
   }
   await page.evaluate(()=>testGuests.forEach(s=>s.close()));await page.waitForFunction(()=>__homi.square.others.size===0,null,{timeout:5000})
   assert.equal(result.sockets,capacity+1);assert.deepEqual(result.issues,[]);assert(result.requests.every(r=>r===url||r.startsWith(url+'coast.js?v=')))
-  console.log(name,result.welcome,result.group,'labels',result.names,result.greetingLabels,result.turn);await page.close()
+  console.log(name,result.welcome,result.group,'labels',result.names,result.greetingLabels,repeat?{...result.turn,intervals:undefined}:result.turn);await page.close()
  }
  report.passed=true
 }finally{await browser.close();writeFileSync(out+'/crowd.json',JSON.stringify(report,null,2))}

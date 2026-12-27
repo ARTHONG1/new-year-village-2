@@ -119,7 +119,8 @@ export function social(scene,walker,view,low){
   if(!endpoint||!navigator.onLine)own=number()
   status();connect()
  }
- function tick(camera,sun,dt,now){
+ const clip=new T.Matrix4(),frustum=new T.Frustum(),bounds=new T.Sphere(new T.Vector3(),1.08)
+ function tick(camera,sun,dt,now,quality=1){
   if(style==null)return
   if(endpoint){
    if(!socket&&now>=next)connect()
@@ -137,7 +138,10 @@ export function social(scene,walker,view,low){
   const placed=[],pos=camera.position
   me.draw(camera,p,now,view.home.root.visible,placed)
   const arm=Math.hypot(p.x-pos.x,p.z-pos.z),c=Math.cos(p.yaw),s=Math.sin(p.yaw)
-  let budget=low?3:6
+  // Cull the whole rig before displacing clothing, testing line of sight
+  // and transforming its individual limbs. Never cull network updates.
+  if(others.size)frustum.setFromProjectionMatrix(clip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse))
+  let budget=Math.max(1,Math.round((low?3:others.size>10?4:6)*quality))
   const ordered=[...others.values()].sort((a,b)=>distance(a,p)-distance(b,p))
   for(const o of ordered){
    const dx=o.to.x-o.x,dz=o.to.z-o.z,k=1-Math.exp(-15*dt),step=k*Math.hypot(dx,dz)
@@ -146,9 +150,11 @@ export function social(scene,walker,view,low){
    // character. The scenery switch clears all people locally, never the room.
    const d=distance(o,pos),along=(o.x-p.x)*c+(o.z-p.z)*s,across=(o.z-p.z)*c-(o.x-p.x)*s
    const blocking=along<.12&&along> -arm&&Math.abs(across)<.56
-   const show=view.third&&!blocking&&d<=(low?52:90)&&d>.63
+   bounds.center.set(o.x,.78,o.z)
+   const show=view.third&&!blocking&&d<=(low?52:90)&&d>.63&&frustum.intersectsSphere(bounds)
    if(show){
-    const tier=d<15&&budget-->0?(!low&&d<5.5?2:1):0
+    const near=d<(o.actor.level?15:13)*quality
+    const tier=near&&budget-->0?(!low&&d<(o.actor.level===2?5.75:5.1)*quality?2:1):0
     o.actor.detail(tier);o.actor.draw(o.x,o.z,o.yaw,dt,now/1000,step,sun,o.id%29)
    }else o.actor.hide()
    if(show&&d<19&&(now-o.checked>220||!o.checked)){

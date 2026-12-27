@@ -1,4 +1,5 @@
 import * as T from 'three'
+import {swell} from './swell.js'
 
 // Fractured, water-worn blocks. A common profile at both tessellations keeps
 // the silhouette stable when crossing between low and high detail clusters.
@@ -28,11 +29,17 @@ function intertidal(clock,rand){
  const m=new T.MeshStandardMaterial({vertexColors:true,roughness:.79})
  m.onBeforeCompile=s=>{
   s.uniforms.screeTime=clock;s.uniforms.crystal={value:noise}
-  s.vertexShader='varying vec3 littoral;\n'+s.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
-   littoral=(instanceMatrix*vec4(position,1.)).xyz;`)
-  s.fragmentShader=`varying vec3 littoral;
-   uniform highp sampler3D crystal;
+  s.vertexShader=swell+`varying vec3 littoral;
+   varying vec2 strand;
    uniform float screeTime;
+  `+s.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
+   littoral=(instanceMatrix*vec4(position,1.)).xyz;
+   float now=breakers(littoral.xz,screeTime);
+   float recent=breakers(littoral.xz,screeTime-.86);
+   strand=vec2(now,max(now,recent-.057));`)
+  s.fragmentShader=`varying vec3 littoral;
+   varying vec2 strand;
+   uniform highp sampler3D crystal;
    float stoneNoise(vec3 p){return texture(crystal,p).r-.5;}
   `+s.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
     vec3 rP=littoral;
@@ -46,10 +53,11 @@ function intertidal(clock,rand){
     vec2 line=abs(sin(j)),pixel=max(fwidth(j),vec2(.015));
     vec2 fissure=(1.-smoothstep(vec2(.014),vec2(.054)+pixel,line))/(1.+12.*pixel);
     float vein=max(fissure.x,fissure.y*.66)*smoothstep(-.37,.08,crust+oxide);
-    float elevation=rP.y+2.7+.45*oxide+.136*crust+.083*grit;
-    float cycle=screeTime*(6.2831853/2400.);
-    float runup=.116*sin(cycle*604.+rP.x*.23+rP.z*.12)+.084*cos(cycle*802.-rP.z*.26);
-    float wet=1.-smoothstep(.09,.79,elevation-runup);
+    float elevation=rP.y+2.7+.17*oxide+.091*crust+.047*grit;
+    float waterline=elevation-strand.x;
+    float wet=1.-smoothstep(.08,.58,elevation-strand.y);
+    float wash=1.-smoothstep(-.012,.102,waterline);
+    float film=max(wash,.68*wet+.24*(1.-smoothstep(.06,.33,waterline)));
     float weed=wet*smoothstep(.02,.43,oxide+.65*crust+grit*.49);
     float seams=.29*oxide+.35*crust+.47*grit+.55*salt;
     vec3 nWorld=transformDirectionByInverseViewMatrix(normalize(vNormal),viewMatrix);
@@ -58,12 +66,17 @@ function intertidal(clock,rand){
     diffuseColor.rgb*=max(.14,1.+seams-.8*vein-.56*wet);
     diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.046,.06,.017)*(.88+seams),weed*.82);
     diffuseColor.rgb+=vec3(.188,.161,.117)*barnacles;
-    diffuseColor.rgb*=1.-.62*pool;`)
+    diffuseColor.rgb*=1.-.62*pool;
+    diffuseColor.rgb+=vec3(.25,.304,.319)*(1.-smoothstep(0.,.048,abs(waterline)))*smoothstep(-.22,.31,crust+grit);`)
    .replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
-    roughnessFactor=mix(roughnessFactor+.105*grit-.52*wet,.081,pool);`)
+    roughnessFactor=mix(roughnessFactor+.105*grit-.635*film+.087*weed,.081,pool);`)
    .replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
     float relief=.21*crust+.115*grit+.066*salt-.31*vein+.095*barnacles;
-    normal=normalize(normal-vec3(dFdx(relief),dFdy(relief),0.));
+    vec3 dx=dFdx(-vViewPosition),dy=dFdy(-vViewPosition);
+    vec3 s1=cross(dy,normal),s2=cross(normal,dx);
+    float det=dot(dx,s1);
+    vec3 reliefSlope=dFdx(relief)*s1+dFdy(relief)*s2;
+    normal=normalize(normal-.011*reliefSlope*sign(det)/max(abs(det),.000018));
     normal=normalize(mix(normal,mat3(viewMatrix)*vec3(0.,1.,0.),pool));`)
  }
  return m
@@ -120,7 +133,14 @@ export function reefs(scene,batches,low,{clock=new T.Uniform(0)}={}){
    if(i!==2)clusters.push({mesh,coarse,fine,i})
   })
  })
- const scree=new T.InstancedMesh(new T.IcosahedronGeometry(1,0),stone,pebbles.length)
+ // Keep the basalt shader's vertex colour input defined on gravel, too.
+ const gravel=new T.IcosahedronGeometry(1,0),colors=[]
+ for(let i=0;i<gravel.attributes.position.count;i++){
+  const sunward=.13+.046*gravel.attributes.position.getY(i)
+  colors.push(sunward,sunward*.95,sunward*.91)
+ }
+ gravel.setAttribute('color',new T.Float32BufferAttribute(colors,3))
+ const scree=new T.InstancedMesh(gravel,stone,pebbles.length)
  pebbles.forEach(([m,c],i)=>{scree.setMatrixAt(i,m);scree.setColorAt(i,c)})
  scree.name='Tide pebbles';scree.receiveShadow=true;scene.add(scree)
  const field=new T.DataTexture(pixels,cols,rows,T.RedFormat);field.magFilter=field.minFilter=T.LinearFilter;field.needsUpdate=true

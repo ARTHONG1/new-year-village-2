@@ -5,34 +5,63 @@ import {angle} from './together.js'
 
 const {PI,sin,cos,abs,atan,tan,hypot,exp}=Math, {clamp,smoothstep}=T.MathUtils
 const patterns=new Map()
-export function model(style,tier){
+function pattern(style,tier){
  const key=style*3+tier
  if(!patterns.has(key))patterns.set(key,traveler(style,tier).body)
- const body=patterns.get(key).clone(),find=id=>body.getObjectByName(id),pair=id=>[find(id+'L'),find(id+'R')]
- return {body,head:find('head'),eyes:pair('eye'),arms:pair('arm'),legs:pair('leg'),scarf:find('scarf')}
+ return patterns.get(key)
+}
+export function model(style,tier){
+ const body=pattern(style,tier).clone(),find=id=>body.getObjectByName(id),pair=id=>[find(id+'L'),find(id+'R')]
+ // Object3D.clone shares the source Skeleton. Keep its immutable inverse binds
+ // but never its animated joints or texture across different players.
+ const suit=find('winter suit'),rest=suit.skeleton
+ suit.skeleton=new T.Skeleton(rest.bones.map(b=>find(b.name)),rest.boneInverses)
+ body.updateMatrixWorld(true)
+ return {body,head:find('head'),eyes:pair('eye'),arms:pair('arm'),legs:pair('leg'),boots:pair('boot'),scarf:find('scarf'),suit}
 }
 // A planted heel follows the travelled distance rather than the render rate.
 // Wind, breathing, eye blinks and gestures use independent phases.
+const down=new T.Vector3(0,-1,0),shin=new T.Vector3(),radiansPerMetre=4.7
 export function animate(r,t,cycle,pace,gesture=-1,age=0,look=0){
  const weight=gesture<0?0:smoothstep(age,0,.31)*(1-smoothstep(age,1.55,2.02))
  const wave=weight*(gesture===0||gesture===2),bow=weight*(gesture===1||gesture===2)*(.5-.5*cos(PI*Math.min(2,age*1.21)))
- const swing=sin(cycle)*(.55+.22*pace)*pace,breath=sin(t*2.74),step=abs(sin(cycle)),lean=bow*.38+pace*.065
- r.body.position.y=pace*(.019-.032*step)+.002*breath
- r.body.position.z=-.43*sin(lean)
- r.body.rotation.set(lean,0,.034*sin(cycle)*pace+.007*sin(1.8*t),'ZXY')
+ const swing=sin(cycle)*(.55+.22*pace)*pace,breath=sin(t*2.74),lean=bow*.38+pace*.065
+ const transfer=-cos(cycle-.17)*pace,idle=(1-pace)*sin(1.8*t)
+ const roll=-.027*transfer+.007*idle
+ // Pivot at the hips, not the ground. Transfer weight over the supporting leg.
+ r.body.position.set(.013*transfer+.007*idle+.445*sin(roll),
+  .445*(1-cos(lean)*cos(roll))+pace*(.016*cos(2*cycle)-.012)+.002*breath,-.445*sin(lean))
+ r.body.rotation.set(lean,0,roll,'ZXY')
  r.head.rotation.set(-.02+.025*breath+bow*.47+.032*wave,look+.067*sin(1.14*t),.033*cos(1.61*t)-.09*wave)
  r.scarf.rotation.set(-.09-.1*pace-.045*sin(5.3*t),.04*sin(3.7*t),.052*sin(4.1*t))
+ const stride=smoothstep(pace,0,.83)*2*PI/radiansPerMetre
  const blink=Math.max(.07,Math.min(1,abs((t+1.3)%3.9-1.95)*10))
  for(let i=0;i<2;i++){
   const side=1-2*i,hand=i?wave:0
   r.eyes[i].scale.y=blink
-  r.legs[i].rotation.x=-side*swing-lean
+  // The planted part travels backwards exactly one metre per metre walked.
+  // During recovery, ease the boot back over the toe before the next strike.
+  const phase=(cycle/(2*PI)+.68+.5*i)%1
+  const recover=smoothstep(phase,.36,1),arc=sin(PI*clamp((phase-.36)/.64,0,1))
+  const z=(.18+recover-phase)*stride
+  const pitch=pace*(.39*exp(-((phase-.4)**2)/.024)-.19*cos(PI*phase)**12)
+  const sn=sin(pitch),cs=cos(pitch),lift=.084*arc**4*pace
+  // Pivot about the actual heel or toe edge of the bevelled rubber outsole.
+  const sole=Math.max(.143*sn,-.069*sn,.166*sn-.004*cs,-.092*sn-.004*cs,.17*sn-.005*cs,-.096*sn-.005*cs)
+  const boot=r.boots[i],leg=r.legs[i]
+  boot.quaternion.copy(r.body.quaternion).invert()
+  boot.position.set(side*.101,sole+lift,z-.044*sn).sub(r.body.position).applyQuaternion(boot.quaternion)
+  boot.rotateX(pitch)
+  shin.set(0,.174,0).applyQuaternion(boot.quaternion).add(boot.position).sub(leg.position)
+  leg.scale.y=shin.length()/.271
+  leg.quaternion.setFromUnitVectors(down,shin.normalize())
   r.arms[i].rotation.set((side*.82*swing-.035)*(1-hand)-.42*hand-bow*.28,.09*side,side*(.075+.022*breath+hand*(2.06+.36*sin(age*13))))
  }
 }
+const lanes=road.slice(1).map((p,i)=>[...road[i],...p])
 function floor(x,z){
  if(x>104&&(piers.some(p=>distance(x,z,p)<1.98)||decks.some(([a,b,r])=>hypot(a-x,b-z)<r)))return .039
- for(let i=1;i<road.length;i++)if(distance(x,z,[...road[i-1],...road[i]])<3.65)return .031
+ for(const lane of lanes)if(distance(x,z,lane)<3.65)return .031
  return -.009
 }
 const flat=new T.PlaneGeometry(1,1).rotateX(-PI/2)
@@ -46,26 +75,55 @@ function falloff(){
  return map
 }
 const soft=falloff(),shade=new T.MeshBasicMaterial({map:soft,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-3}),long=shade.clone()
+// One draw for the diffuse pool and two denser moving sole contacts.
+const stamp=shade.clone();stamp.vertexColors=true
+function contact(){
+ const g=new T.BufferGeometry(),positions=new T.BufferAttribute(new Float32Array(36),3),colors=new T.BufferAttribute(new Float32Array(48).fill(1),4)
+ g.setAttribute('position',positions.setUsage(T.DynamicDrawUsage))
+ g.setAttribute('color',colors.setUsage(T.DynamicDrawUsage))
+ g.setAttribute('uv',new T.Float32BufferAttribute([...flat.attributes.uv.array,...flat.attributes.uv.array,...flat.attributes.uv.array],2))
+ g.setIndex([0,2,1,2,3,1,4,6,5,6,7,5,8,10,9,10,11,9]);g.boundingSphere=new T.Sphere(new T.Vector3(),.87)
+ function oval(index,x,z,w,d,alpha){
+  for(let i=0;i<4;i++){
+   positions.setXYZ(index+i,x+(i%2-.5)*w,.012,z+(i<2?-.5:.5)*d)
+   colors.setW(index+i,alpha)
+  }
+ }
+ oval(0,0,0,1.04,.78,.58)
+ const mesh=new T.Mesh(g,stamp),p=new T.Vector3()
+ return {mesh,update(r){
+  for(let i=0;i<2;i++){
+   p.copy(r.boots[i].position).applyQuaternion(r.body.quaternion).add(r.body.position)
+   const lift=smoothstep(p.y,.01,.122)
+   oval(4+4*i,p.x,p.z+.037,.35+.08*lift,.47+.1*lift,.87-.72*lift)
+  }
+  positions.needsUpdate=colors.needsUpdate=true
+ }}
+}
 export function actor(scene,style,tier){
- const root=new T.Group(),patch=new T.Mesh(flat,shade),shadow=new T.Mesh(flat,long),rigs=[]
- root.name='Winter walker';patch.scale.set(1.04,1,.78);patch.position.y=.026
- scene.add(root,shadow);root.add(patch)
- let rig,level,cycle=0,pace=0,gesture=-1,when=0
+ const root=new T.Group(),pool=contact(),patch=pool.mesh,shadow=new T.Mesh(flat,long),rig=model(style,tier)
+ const distant=new T.Mesh(flat,shade);distant.scale.set(1.04,1,.78);distant.position.y=.026
+ root.name='Winter walker'
+ scene.add(root,shadow);root.add(tier?patch:distant,rig.body)
+ let level=tier,cycle=0,pace=0,gesture=-1,when=0
  function detail(n){
   if(level===n)return
-  if(rig)root.remove(rig.body)
-  level=n;rig=rigs[n]??=model(style,n);root.add(rig.body)
+  // All cuts use identical bind positions and joint order. Reuse the live
+  // pose (and its GPU texture) across transitions, including mid-gesture.
+  rig.suit.geometry=pattern(style,n).getObjectByName('winter suit').geometry
+  if(level===0||n===0){root.remove(level?patch:distant);root.add(n?patch:distant)}
+  level=n
  }
- detail(tier)
  return {root,style,detail,say(action,at){gesture=action;when=at},get action(){return gesture},get level(){return level},
   hide(){root.visible=shadow.visible=false},
-  remove(){scene.remove(root,shadow)},
+  remove(){scene.remove(root,shadow);patch.geometry.dispose();rig.suit.skeleton.dispose()},
   draw(x,z,yaw,dt,t,dist,sun,offset=0,look=0){
    const speed=dt>0&&dist<1?dist/dt:0
-   pace+=(Math.min(1,speed*.29)-pace)*(1-exp(-dt*14));cycle+=Math.min(.85,dist)*4.7
+   pace+=(Math.min(1,speed*.29)-pace)*(1-exp(-dt*14));cycle+=Math.min(.85,dist)*radiansPerMetre
    if(t-when>2.02)gesture=-1
    root.visible=true;root.position.set(x,floor(x,z),z);root.rotation.y=PI/2-yaw
    animate(rig,t+offset,cycle,pace,gesture,t-when,look)
+   if(level>0)pool.update(rig)
    shadow.visible=sun.y>.003
    if(shadow.visible){
     const k=1.15/Math.max(.25,sun.y),dx=-sun.x*k,dz=-sun.z*k
@@ -97,8 +155,11 @@ export function fitting(scene,walker,entry){
  }
  function enter(i){
   if(home)return
-  for(const a of pair)a.remove()
-  home=actor(scene,i,2);walker.enable();document.body.classList.add('inside')
+  // The selected rig is already on the GPU. Keep its bone texture and
+  // contact buffers live across the camera cut instead of re-uploading both.
+  home=pair[i];pair[1-i].remove();pair.length=0
+  for(const button of choices)button.onpointerenter=button.onfocus=button.onpointerleave=button.onblur=null
+  walker.enable();document.body.classList.add('inside')
   document.querySelector('#pick').hidden=true
  }
  function dress(camera,sun,dt,t){

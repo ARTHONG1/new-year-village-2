@@ -4,13 +4,15 @@ import {walk} from './walk.js'
 import {navigation,start,sunriseView} from './plan.js'
 import {events,eventLabel,kst,midnight,DAY,sunAt} from './solar.js'
 import {hands} from './hands.js'
-import {buildings} from './buildings.js'
+import {neighbourhoods} from './buildings.js'
+import {blocks} from '../server/layout.json'
 import {dawn} from './dawn.js'
 import {lighting,skyProbe} from './light.js'
 import {mirrorPass} from './reflections.js'
 import {gull} from './gull.js'
 import {fitting} from './avatar.js'
 import {social} from './social.js'
+import {adaptive} from './quality.js'
 const canvas=document.querySelector('canvas'),message=document.querySelector('main')
 const coarse=matchMedia('(pointer: coarse)').matches
 const low=coarse||navigator.hardwareConcurrency<=4||navigator.deviceMemory<=4
@@ -20,8 +22,13 @@ function run(){
  const scene=new T.Scene(),camera=new T.PerspectiveCamera(21,1,.08,2600)
  const light=lighting(renderer,scene,low),nav=navigation(),bronze=hands(scene,low,light)
  const bird=gull(scene,bronze,low)
- const land=ground(scene,nav,low,light);buildings(scene,nav.block,light,low)
- const update=dawn(scene,light.sun,low,light.clock,land.field,light.skyCycle),walker=walk(canvas,nav),p=walker.p
+ // The same baked rectangles as the local/production square, including
+ // benches. Tree and post positions come directly from ground(). Nobody
+ // can step through or orbit behind a wall before its mesh is streamed.
+ for(const rect of blocks)nav.block(...rect)
+ const land=ground(scene,{round:nav.round,block:()=>{}},low,light)
+ const districts=neighbourhoods(scene,()=>{},light,low)
+ const update=dawn(scene,light.sun,low,light.clock,land.field,light.skyCycle,light.solarRGB),walker=walk(canvas,nav),p=walker.p
  const time=document.querySelector('time'),almanac=document.querySelector('header span')
  let today,second=-1,wallTime
  function syncLabels(ms){
@@ -42,8 +49,10 @@ function run(){
  const view=fitting(scene,walker,entry),square=social(scene,walker,view,low)
  for(const button of document.querySelectorAll('[data-style]'))button.onclick=()=>square.enter(Number(button.dataset.style))
  const mirror=mirrorPass(renderer,scene,camera,update.sea,low)
- const probe=skyProbe(renderer,scene,update.sky,low)
- let previous=0,frames=0,frameTime=0,scale=1,paused=false,warmAfter=1
+ const probe=skyProbe(renderer,scene,update.sky,low,update.sea)
+ const budget=adaptive(low)
+ let previous=0,frames=0,scale=1,paused=false,complete=false,warmAfter=-1
+ let uploads=[]
  let wide=0,lens=21,walking=54,manualLens,manualTime
  function project(){
   const blend=wide*wide*(3-2*wide)
@@ -58,7 +67,7 @@ function run(){
   renderer.setSize(Math.round(w*dpr),Math.round(h*dpr),false)
  }
  addEventListener('resize',resize);resize()
- const resume=()=>{previous=0}
+ const resume=()=>{previous=0;budget.reset()}
  document.addEventListener('visibilitychange',resume);addEventListener('pageshow',resume)
  canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();paused=true;walker.clear();message.textContent='그래픽 연결을 복구하는 중입니다.'})
  canvas.addEventListener('webglcontextrestored',()=>{mirror.reset();resize();warmAfter=frames+1;paused=false;resume();message.textContent=''})
@@ -76,21 +85,37 @@ function run(){
   if(walker.moved&&wide<1)wide=Math.min(1,wide+dt/.88)
   project();light.update(ms,t,scale,resync)
   view.follow(camera,light.sun,dt,now/1000);camera.updateMatrixWorld()
-  square.tick(camera,light.sun,dt,now)
+  square.tick(camera,light.sun,dt,now,scale)
   update(t,camera,scale);land(t,camera,scale);bird(t)
-  probe(ms,resync);mirror();renderer.render(scene,camera)
+  probe(ms,resync,scale);mirror(now,scale);renderer.render(scene,camera)
   if(!frames){message.textContent='';document.body.classList.add('ready');document.querySelector('small').textContent=coarse?'왼쪽 패드로 이동 · 화면을 밀어 둘러보기':'W A S D 또는 방향키로 걷기　·　드래그로 둘러보기'}
-  // After the first frame is on screen, prepare the as-yet invisible plaza,
-  // pine and masonry shaders. Never await them or hold back camera input.
-  if(frames===warmAfter)void renderer.compileAsync(scene,camera)
+  // The promenade, ocean, trees, both castings, actors and the collision
+  // map are already live. Build the unseen inland districts one per frame,
+  // nearest first. No background timers and no input gate during loading.
+  if(frames===1){
+   // The 3rd-person lens includes the deck even when the chooser doesn't.
+   // Compile against the real scene lights before expanding that view.
+   renderer.initTexture(land.deck.material.map)
+   void renderer.compileAsync(land.deck,camera,scene)
+  }else if(frames>1&&!complete){
+   const district=districts.next()
+   complete=district.done
+   if(complete){
+    renderer.shadowMap.needsUpdate=true;warmAfter=frames+1
+    uploads=[...district.value,land.canopy,land.bark]
+   }
+  }else if(frames===warmAfter)void renderer.compileAsync(scene,camera)
+  // compileAsync creates programs, not texture storage. Spread uploads over
+  // separate frames rather than stalling on the first turn toward the shops.
+  else if(complete&&frames>warmAfter&&frames<=warmAfter+uploads.length){
+   renderer.initTexture(uploads[frames-warmAfter-1])
+  }
   frames++
-  if(frames>15){frameTime+=dt;if((frames-15)%75===0){
-   if(frameTime>(low?2.32:1.52)&&scale>.67){scale=Math.max(.65,scale*.86);resize()}
-   else if(frameTime<1.31&&scale<1){scale=Math.min(1,scale+.025);resize()}
-   frameTime=0
-  }}
+  if(frames>15&&dt>0&&budget.measure(dt*1000)){
+   scale=budget.scale;resize()
+  }
  }
- if(navigator.webdriver)window.__homi={p,nav,view,square,renderer,scene,camera,walker,sun:light.sun,get wallTime(){return wallTime},get frames(){return frames},get quality(){return scale},review(fov,t){manualLens=fov;manualTime=t;project()}}
+ if(navigator.webdriver)window.__homi={p,nav,view,square,renderer,scene,camera,walker,sun:light.sun,get wallTime(){return wallTime},get frames(){return frames},get complete(){return complete},get quality(){return scale},review(fov,t){manualLens=fov;manualTime=t;project()}}
  renderer.setAnimationLoop(frame)
 }
 try{run()}catch(e){console.error(e);message.textContent='3D 장면을 열지 못했습니다. WebGL 2와 하드웨어 가속이 켜진 브라우저에서 다시 열어 주세요.'}

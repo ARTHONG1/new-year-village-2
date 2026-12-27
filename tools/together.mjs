@@ -19,7 +19,7 @@ const state=p=>p.evaluate(()=>{
  return {clock:document.querySelector('time').textContent,me:square.own,room:square.room,ready:square.ready,style:view.home.style,third:view.third,visible:view.home.root.visible,pose:{...p},valid:nav.valid(p.x,p.z),fov:camera.fov,arm:view.reach,frames,others:[...square.others.values()].map(o=>({id:o.id,style:o.style,x:o.x,z:o.z,visible:o.actor.root.visible,action:o.actor.action,bubble:o.badge.bubble.innerText,tag:!o.badge.box.hidden})),text:document.querySelector('#online').textContent}
 })
 async function open(profile,width,height,style){
- const mobile=profile!=='pc',p=await browser.newPage({viewport:{width,height},deviceScaleFactor:mobile?3:1,isMobile:mobile,hasTouch:mobile})
+ const mobile=width<1000,p=await browser.newPage({viewport:{width,height},deviceScaleFactor:mobile?3:1,isMobile:mobile,hasTouch:mobile})
  p.on('console',m=>{if(['warning','error'].includes(m.type())){report.issues.push(m.text().slice(0,2000));console.error(m.text().slice(0,800))}});p.on('pageerror',e=>{report.issues.push(e.message);console.error(e.message)})
  p.on('request',r=>report.requests.push(r.url()));p.on('websocket',w=>report.sockets.push(w.url()))
  if(sunrise)await p.clock.setFixedTime(new Date('2027-01-01T07:45:00+09:00'))
@@ -47,6 +47,20 @@ const bubbles=async p=>{
  assert.equal(r.length,2);const [a,b]=r
  assert(a.right<b.x||b.right<a.x||a.bottom<b.y||b.bottom<a.y,JSON.stringify(r))
  assert(r.every(a=>a.x>=0&&a.y>=0&&a.right<=p.viewportSize().width));return r
+}
+// Additional local checks use browser-level disconnects. Never put extra
+// churn on a public room, and keep the original two-way greeting sequence.
+async function resume(p,profile){
+ if(offline||!url.startsWith('http://127.0.0.1:'))return
+ const initial=await state(p)
+ await p.context().setOffline(true)
+ await p.waitForFunction(()=>!__homi.square.ready)
+ const disconnected=await state(p)
+ await p.context().setOffline(false)
+ await p.waitForFunction(()=>__homi.square.ready,null,{timeout:6000})
+ const restored=await state(p)
+ assert(disconnected.third&&restored.third&&restored.valid&&restored.me===initial.me&&restored.style===initial.style)
+ ;(report.resumes??=[]).push({profile,id:initial.me,offline:!disconnected.ready,restored:restored.me,valid:restored.valid,third:restored.third})
 }
 const see=(p,name)=>p.waitForFunction(id=>__homi.square.others.has(id),name,{timeout:7000})
 const waitForPose=(p,name,pos)=>p.waitForFunction(({id,x,z})=>{const o=__homi.square.others.get(id);return o&&Math.hypot(o.x-x,o.z-z)<.075},{id:name,...pos},{timeout:6000})
@@ -88,7 +102,11 @@ try{
   await b.close();await a.waitForFunction(id=>!__homi.square.others.has(id),B,{timeout:6000});report.afterLeave=await state(a)
   console.log('two-way movement, wave, reply, bow, disconnect, reconnection and leave OK')
  }else{await b.close();assert.equal(report.sockets.length,0)}
- await a.close();const c=await open('wide',844,390,1);await c.close()
+ await resume(a,'pc');await a.close()
+ const c=await open('wide',844,390,1);await resume(c,'wide');await c.close()
+ if(offline||url.startsWith('http://127.0.0.1:')){
+  const d=await open('compact',1366,768,0);await resume(d,'compact');await d.close()
+ }
  if(offline)assert.equal(report.sockets.length,0)
  else {
   const expected=url.startsWith('https:')?'wss://new-year-village-2-square.banjjak-skdl3965.workers.dev':'ws://127.0.0.1:8787'

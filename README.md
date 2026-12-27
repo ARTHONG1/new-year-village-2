@@ -25,6 +25,17 @@
 - [NOAA의 태양 계산 방식](https://gml.noaa.gov/grad/solcalc/calcdetails.html)에 따라 적위·균시차와 시간각으로 방위·고도를 계산합니다. [미 해군천문대의 해수면 기준](https://aa.usno.navy.mil/faq/RST_defs)인 태양 중심 −50′(굴절 34′, 반경 16′)을 통과할 때를 매일 구합니다. 원반의 윗변부터 수평선에 나타나며 안내 분은 반올림합니다. 조명과 장면은 반올림 전 시각을 사용합니다. [정동진 좌표 참고](https://qcl.purpleo.kr/article/8942) · [한국천문연구원 설명](https://www.kasi.re.kr/kor/publication/post/newsMaterial/32193?cPage=5) · [2027년 새해 정동진 USNO 대조](https://aa.usno.navy.mil/api/rstt/oneday?date=2027-01-01&coords=37.69012,129.034412&tz=9).
 - 기기의 자동 날짜·시간을 켜 주세요. 원격 시간 서버, 위치 권한, 날씨 API나 실시간 카메라는 사용하지 않습니다. 실제 가시 시각은 관측 높이·기상·굴절·지형에 따라 달라집니다. 구름·해무·파도·별·야간 조명은 절차적 연출이지 현장 실측·별자리 지도·조석 예보가 아닙니다. 일몰은 광장 쪽이라 건물·지형에 먼저 가려질 수 있습니다.
 
+## 빛과 재질 · 2026-12-27 공개판
+
+기존 주소에서 빛과 재질 개선판을 실행합니다. 호미곶의 지형 좌표, 정동진 기준 태양 시계와 멀티플레이 프로토콜은 그대로 유지합니다.
+
+- `src/light.js`, `src/dawn.js`: 겉보기 태양 고도에 따른 대기 경로 길이, 파장별 감쇠, 노출·해무·구름층, 해가 반대편으로 기운 하늘과 밤하늘을 계산합니다. 하늘 큐브맵도 같은 GLSL로 그립니다. 사진·HDRI나 날씨 API는 사용하지 않습니다.
+- `src/swell.js`에서 깊은 너울 네 개와 짧은 파도 네 개의 위상을 공유합니다. `src/reef.js`와 `src/hands.js`는 현재와 0.86초 전의 수위를 비교해 젖은 표면을 남깁니다. 포말은 암초 위치로 만든 거리장 위에 흐르며 잔물결은 화면에서 차지하는 크기에 따라 거칠기로 합칩니다. 반사는 실제 바다 손과 암초의 대칭 투영, 절차적 하늘과 태양광을 조합합니다.
+- `tools/bake.py`는 고정 시드 **82171**로 만든 작은 표면만 Blender 5.2.6 LTS / Cycles CPU로 굽습니다. `npm run bake && npm run build`로 재생성합니다. 설치된 `~/Library/VibeCoding/AgentTools/procedural-3d/.venv/bin/python`을 사용합니다. `src/grain.js`는 128×128 인덱스와 선형 RGBA 256색(법선 XY·틈새 음영·거칠기)입니다. 포장석과 목재가 같은 미세 굴곡을 사용하고 이음새·광물·나이테·옹이 등은 별도 셰이더가 만듭니다. 웹에서 Blender나 별도 재질 파일은 필요 없습니다.
+- 바다·구름장 748913, 암초 773541, 청동 713, 나무껍질 20097, 솔잎 7341, 풀 5591, 외벽 9321, 벽돌 714 등은 소스에 시드를 고정했습니다. `npm run build`로 번들에 담고 시작할 때 지형과 형상을 만듭니다. 숫자 닉네임은 고정하지 않습니다.
+- 입장 첫 프레임부터 충돌 사각형 77개와 원 225개를 모두 사용합니다. 바다 쪽 시야와 사람을 먼저 그리고 내륙 건물은 프레임에 나눠 생성합니다. 3인칭 시야에 새로 들어오는 데크 셰이더를 먼저 준비하고 상가 간판·외벽·벽돌·솔잎·수피의 GPU 전송은 서로 다른 프레임에 처리합니다. 석재와 골조는 구역별, 나무와 암초는 묶음별로 가리고, 여행자는 한 벌로 연결한 스킨 메시와 별도 관절을 씁니다. 화면 밖 참가자의 애니메이션을 건너뛰어도 소켓·위치 갱신은 유지합니다.
+- `src/quality.js`: 48프레임 단위로 실제 지연을 보고 해상도, 그림자·반사 주기, 구름 적분 횟수 및 세부 묘사 거리를 조절합니다. 빠른 구간 네 번을 확인해야 한 단계 회복합니다. 보행·충돌·시각·방 배정은 화질과 독립적입니다.
+
 ## 개발과 검증
 
 - Node.js 24 기준 `npm ci && npm run build && npm test`. `npm run dev`로 http://127.0.0.1:5192/ 를, 다른 터미널에서 `npm run square`로 로컬 Wrangler 4.157.0과 방 서버(127.0.0.1:8787)를 실행합니다. 첫 실행 시 npx가 Wrangler 설치를 물을 수 있습니다. 서버 없이 실행할 때는 `http://127.0.0.1:5192/?solo`를 사용하세요.
@@ -42,6 +53,21 @@ node tools/views.mjs winter-views all "$URL"
 node tools/performance.mjs "$URL" winter-performance
 node tools/motion.mjs winter-sea test "$URL"
 ```
+
+### 전후 비교 재현
+
+로컬 서버 두 개를 실행한 뒤 전후를 **순서대로** 측정합니다. `before`는 수정 전 `index.html`, `coast.js`, `licenses.txt`를 `.shots/optics/baseline/`에 따로 보존했을 때만 사용합니다. 같은 출력 이름을 다시 쓰면 이전 측정이 교체됩니다. 측정 중 다른 방문자가 로컬 광장에 없어야 합니다.
+
+```sh
+node tools/optics.mjs before .shots/optics/baseline all
+node tools/optics.mjs after . all
+node tools/entry.mjs after
+node tools/crowd.mjs match before
+node tools/crowd.mjs match after
+node tools/together.mjs http://127.0.0.1:5192/ .shots/optics/after/pair sunrise
+```
+
+`optics`는 1440×810, 1366×768, 390×844, 844×390에서 같은 위치·시각의 18개 화면, 실제 선택 버튼과 키 입력, 300프레임 보행·회전, 모바일 동시 터치와 방향 전환을 검사합니다. `all` 대신 `perf` 또는 `views`로 나눌 수 있습니다. 날짜만 고정·전진시키며 브라우저의 프레임 시계와 실제 렌더 횟수는 바꾸지 않습니다. `entry`는 이와 별도로 첫 프레임에 선택·이동·회전을 합성 입력하고 건물 완성 전후의 충돌을 비교합니다. `crowd match`는 일출 때 24명이 있는 방을 240프레임 동안 396° 회전합니다. 실기기 24대나 운영 서버 부하 시험이 아닙니다.
 
 ## 배포 구조
 

@@ -1,89 +1,101 @@
-// Detailed features are filtered in the footprint of the projected material.
-// The underlying seeded canvas is a mipmapped aggregate / pore field.
+import {stoneGrain} from './grain.js'
+
+// Distances in metres. Use the continuous surface derivatives, not fract's
+// discontinuities, so the mortar and worn lips don't sparkle in motion.
 const common=`
  float hashCell(vec2 p){vec3 q=fract(p.xyx*vec3(.1031,.11369,.13787));q+=dot(q,q.yzx+19.19);return fract((q.x+q.y)*q.z);}
- float stoneFleck(vec2 p){return texture2D(map,p).r;}
  float groove(float d,float r,float aa){return (1.-smoothstep(max(.0,r-aa),r+aa,d))*min(1.,r/aa);}
+ vec2 jointMask(vec2 d,vec2 r,vec2 aa){
+  return (1.-smoothstep(max(vec2(0.),r-aa),r+aa,d))*min(vec2(1.),r/aa);
+ }
 `
 const pavers=`
  vec2 uvStone=vMapUv*vec2(10.,16.);
- uvStone.x-=.5*mod(floor(uvStone.y),2.);
+ // The base colour tile's top-down row 15 is UV row 0: align the joints
+ // to the actual block colours rather than putting a seam mid-stone.
+ uvStone.x-=.5*mod(floor(uvStone.y)+1.,2.);
  vec2 tile=floor(uvStone),st=fract(uvStone);
- vec2 filterW=max(fwidth(vMapUv)*6.,vec2(.0004));
+ vec2 fw=max(fwidth(vMapUv)*3.6,vec2(.0004));
  vec2 joint=min(st,1.-st)*vec2(.6,.375);
- float pebble=stoneFleck(vMapUv*2.47)-.395;
- float grain=stoneFleck(vMapUv*5.1+vec2(.35,.44))-.395;
- float crystal=stoneFleck(vMapUv*.337)-.395;
- float wear=hashCell(tile);
- float reliefNoise=pebble+.8*grain+.19*crystal;
- float chip=max(.002,.0039+.0019*(wear-.5)+.012*reliefNoise);
- float cement=max(groove(joint.x,chip,filterW.x),groove(joint.y,chip,filterW.y));
- float bevel=max(groove(joint.x,chip+.005,filterW.x),groove(joint.y,chip+.005,filterW.y));
- float pocket=max(groove(joint.x,.025,filterW.x),groove(joint.y,.025,filterW.y));
- float vein=sin(dot(vMapUv,vec2(39.,66.))+wear*18.+4.*sin(vMapUv.y*27.)+2.*crystal);
- float tonal=.88+.36*wear+.65*reliefNoise+.14*crystal+.033*vein;
- vec3 stoneTint=mix(vec3(.89,.94,1.02),vec3(1.09,1.02,.96),hashCell(tile+vec2(2.6,.9)));
- diffuseColor.rgb*=max(.23,tonal)*stoneTint*(1.-.135*pocket);
- diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.068,.053,.046)*(.84+pebble),cement*.89);
- float reliefValue=.089*reliefNoise-.24*bevel-.12*cement;
- float gloss=.56+.24*wear+.22*pocket+.13*pebble;
+ float wear=hashCell(tile),oxide=hashCell(tile+vec2(2.6,.9));
+ // Each cut exposes a different patch. Explicit gradients keep the offset
+ // between blocks out of the mip selection. One lookup for XY, AO and polish.
+ vec2 field=vNormalMapUv*12.83;
+ vec4 grit=textureGrad(normalMap,field+vec2(wear,oxide),dFdx(field),dFdy(field));
+ float quartz=.72-grit.a;
+ float pit=1.-grit.b;
+ vec2 chip=vec2(clamp(.0034+.0016*(wear-.5)+.014*pit-.003*quartz,.0022,.008));
+ vec2 gap=jointMask(joint,chip,fw);
+ vec2 lip=jointMask(joint,chip+.0055,fw);
+ vec2 damp=jointMask(joint,chip+.018,fw);
+ float mortar=max(gap.x,gap.y);
+ float border=max(damp.x,damp.y);
+ float rim=max(lip.x,lip.y)-mortar;
+ float block=1.-smoothstep(.052,.21,max(fw.x,fw.y));
+ vec3 tint=mix(vec3(.91,.95,1.01),vec3(1.08,1.025,.96),oxide);
+ diffuseColor.rgb*=mix(vec3(1.),tint*(.885+.295*wear),block);
+ diffuseColor.rgb*=(1.+.57*quartz+.105*rim-.14*border);
+ diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.057,.049,.044)*(.92+quartz),mortar*.94);
+ vec2 slope=(grit.rg*2.-1.)*.81+sign(st-.5)*(lip-gap)*(.39*block);
+ float occlusion=grit.b*(1.-.31*mortar-.085*border);
+ float finishRough=grit.a+.13*border+.11*(wear-.5)*block;
 `
 const decking=`
  vec2 wood=vMapUv*4.;
  float plank=floor(wood.y*8.);
  float edgeShift=hashCell(vec2(plank,2.4));
  vec2 board=vec2(wood.x*.5+edgeShift,wood.y*8.);
- float seed=hashCell(floor(board));
  vec2 st=fract(board),joint=min(st,1.-st)*vec2(2.,.125);
- vec2 fw=max(vec2(.00025),fwidth(wood));
- float seam=max(groove(joint.x,.0031,fw.x),groove(joint.y,.0027,fw.y));
- float bevel=max(groove(joint.x,.008,fw.x),groove(joint.y,.0068,fw.y));
+ vec2 fw=max(vec2(.00025),fwidth(wood)*.6);
+ float boardDetail=1.-smoothstep(.018,.078,fw.y);
+ float seed=hashCell(floor(board));
+ vec2 gap=jointMask(joint,vec2(.0031,.0027),fw);
+ vec2 lip=jointMask(joint,vec2(.008,.0068),fw);
+ float seam=max(gap.x,gap.y),bevel=max(lip.x,lip.y);
  float knotX=(st.x-.13-seed*.74)*2.,knotY=(st.y-.19-.61*edgeShift)*.125;
  float knotD=length(vec2(knotX*.48,knotY));
- float curl=exp(-knotD*44.)*smoothstep(.11,.27,seed);
- float fibre=wood.y+sin(wood.x*2.1+seed*5.)*.008+sin(wood.x*5.8+seed*17.)*.0026+curl*.022*sign(knotY);
- float rings=sin(fibre*495.+sin(fibre*287.+edgeShift*25.)*1.4+seed*91.);
- float rays=sin(fibre*1020.+rings+.18*sin(wood.x*37.));
- float pores=stoneFleck(wood*vec2(.063,.83))-.24;
- float detail=1.-smoothstep(.002,.015,fw.y);
- float grain=detail*(.14*rings+.084*rays)+.44*pores;
+ float curl=exp(-knotD*38.)*smoothstep(.22,.45,seed)*boardDetail;
+ // Earlywood bends around the knot, with narrow, darker latewood streaks.
+ float fibre=wood.y+sin(wood.x*2.1+seed*5.)*.008+sin(wood.x*5.8+seed*17.)*.0026
+           -curl*.025*clamp(knotY*78.,-1.,1.);
+ float phase=fibre*425.+sin(fibre*206.+edgeShift*25.)*1.28+seed*91.;
+ float detail=1.-smoothstep(1.15,3.5,fwidth(phase));
+ float rings=sin(phase);
+ float latewood=smoothstep(.5,1.,rings);
+ // Stretch the mipmapped pore field along the board rather than drawing
+ // another high-frequency sine. No discrete screen-space relief derivatives.
+ vec4 pores=texture2D(normalMap,vec2(wood.x*.17+seed,fibre*3.1));
+ float grain=detail*(.06-.23*latewood-.074*rings)+.55*(.72-pores.a);
  float rot=seed*23.;vec2 flange=joint-vec2(.035,.023);
  float aa=max(fw.x,fw.y);
  float cap=groove(length(flange),.0051,aa);
  float head=groove(length(flange),.0036,aa);
  float slot=groove(abs(dot(flange,vec2(sin(rot),cos(rot)))),.0007,aa)*head;
- diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.31,.237,.17),.22+seed*.22);
- diffuseColor.rgb*=max(.29,.9+.28*seed+grain-.71*curl+.17*curl*rings);
- diffuseColor.rgb*=1.-.79*seam-.29*bevel;
+ float cut=mix(.5,seed,boardDetail);
+ diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.31,.237,.17),.22+cut*.22);
+ diffuseColor.rgb*=max(.29,.9+.28*cut+grain-.85*curl+.16*curl*rings*detail);
+ diffuseColor.rgb*=(1.-.77*seam)*(1.-.28*bevel);
  diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.038),cap);
  diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.425,.395,.352),head-slot);
- float reliefValue=.085*grain-.24*bevel-.1*seam-.14*curl-.19*cap+.12*head;
- float gloss=.58+.19*seed+.06*rings*detail-.44*head;
+ vec2 slope=sign(st-.5)*(lip-gap)*(.46*boardDetail);
+ slope.y+=.49*(pores.g-.5)+.052*cos(phase)*detail;
+ slope+=sign(st-.5)*flange*58.*(cap-head);
+ float occlusion=1.-.4*seam-.17*bevel-.2*(cap-head);
+ float finishRough=.58+.16*cut+.09*latewood*detail+.23*(pores.a-.72)-.41*head;
 `
 export function finish(material,wood){
+ // Let Three compute the cotangent frame, including mirrored +V on the
+ // upward-facing paving and the rotated spans. Reuse our single packed read.
+ material.normalMap=stoneGrain()
  material.customProgramCacheKey=()=>wood?'coastal-pine':'flamed-granite'
  material.onBeforeCompile=s=>{
   s.fragmentShader=s.fragmentShader.replace('void main() {',common+'\nvoid main() {')
    .replace('#include <color_fragment>','#include <color_fragment>\n'+(wood?decking:pavers))
-   .replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\nroughnessFactor=clamp(gloss,.14,.98);')
-   .replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
-     vec3 bevelOffset=vec3(-dFdx(reliefValue),-dFdy(reliefValue),0.);
-     normal=normalize(normal+bevelOffset-normal*dot(normal,bevelOffset));`)
- }
- return material
-}
-
-export function wind(material,clock,flex){
- material.customProgramCacheKey=()=>`pine-${flex}`
- material.onBeforeCompile=s=>{
-  s.uniforms.windTime=clock
-  s.vertexShader='uniform float windTime;\n'+s.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
-    vec3 root=instanceMatrix[3].xyz;
-    float phase=dot(root.xz,vec2(.34,.17)),cycle=windTime*(6.2831853/2400.);
-    float gust=sin(phase+615.*cycle)+.36*cos(phase*2.17+1335.*cycle-root.y*.84)+.21*sin(phase*3.2+1968.*cycle+position.z*2.8);
-    float strength=smoothstep(.4,5.,root.y)*${flex.toFixed(3)};
-    vec3 flex=vec3(-1.,.26,-.44)*gust*strength*(1.+.23*position.y);
-    transformed+=flex*mat3(instanceMatrix);`)
+   .replace('#include <roughnessmap_fragment>','float roughnessFactor=clamp(finishRough,.16,.98);')
+   .replace('#include <normal_fragment_maps>','normal=normalize(tbn*vec3(slope,1.));')
+   .replace('#include <aomap_fragment>',`#include <aomap_fragment>
+     reflectedLight.indirectDiffuse*=occlusion;
+     reflectedLight.indirectSpecular*=occlusion;`)
  }
  return material
 }

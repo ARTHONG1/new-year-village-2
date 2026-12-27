@@ -20,10 +20,11 @@ function tile(data, w, h, low) {
 function weatherMap(low) {
   const size = low ? 128 : 256, random = randomStream(9321)
   const data = new Uint8ClampedArray(size * size * 4)
-  const lattice = Float32Array.from({ length: size * size }, () => random() - .5)
+  const lattice = new Float32Array(64 * size)
+  for (let i=0;i<lattice.length;i++) lattice[i]=random()-.5
   function field(u, v, w, h) {
     const x = u*w, y = v*h, i = Math.floor(x), j = Math.floor(y)
-    const a = j*size, b = (j+1)%h*size, k = (i+1)%w
+    const a = j*size, b = ((j+1)&(h-1))*size, k = (i+1)&(w-1)
     const p = lattice[a+i]*(1-x+i) + lattice[a+k]*(x-i)
     const q = lattice[b+i]*(1-x+i) + lattice[b+k]*(x-i)
     return p + (q-p)*(y-j)
@@ -38,30 +39,32 @@ function weatherMap(low) {
   return tile(data, size, size, low)
 }
 
-// Eight rows of limewashed brick. Keep the recessed, rounded joint separate
-// from paint colour; its normal must change the light, not bake in an azimuth.
+// Running bond, 220 × 80 mm. One linear mip chain: tangent slopes in RG,
+// whitewash in B and exposed mortar in A. Relief stays in metres at both LODs.
 function masonry(low) {
-  const w=512, h=256, random=randomStream(714)
-  const wash=new Uint8ClampedArray(w*h*4), normal=new Uint8ClampedArray(w*h*4)
-  const relief=new Float32Array(w*h), units=Float32Array.from({length:64}, random)
-  for (let y=0; y<h; y++) for (let x=0; x<w; x++) {
-    const j=y>>5, rowX=(x+(j%2)*32)%w, u=rowX%64+.5, v=y%32+.5
-    const brick=units[j*8+(rowX>>6)]-.5, sand=random()-.5, i=y*w+x
-    const a=Math.min(u,64-u)*1.375, b=Math.min(v,32-v)
-    const d=Math.min(a,b)-.085*Math.max(0,3-Math.abs(a-b))**2 + .55*sand
-    const fill=T.MathUtils.smoothstep(d,.65,3.6)
-    const value=201+43*fill+brick*10+9*sand
-    wash[4*i]=value; wash[4*i+1]=value; wash[4*i+2]=value-6*(1-fill); wash[4*i+3]=255
-    relief[i]=fill*(.0024+.0007*brick)+.00032*sand
+  const unit=low?16:24, h=unit*8, w=h*2, random=randomStream(714)
+  const data=new Uint8ClampedArray(w*h*4), relief=new Float32Array(w*h)
+  const units=Float32Array.from({length:64}, random)
+  for (let y=0; y<h; y++) {
+    const j=Math.floor(y/unit), v=(y%unit+.5)/unit, row=j%2*unit
+    for (let x=0; x<w; x++) {
+      const xx=(x+row)%w, u=(xx%(2*unit)+.5)/unit
+      const brick=units[j*8+Math.floor(xx/(2*unit))]-.5, sand=random()-.5, i=y*w+x
+      const a=Math.min(u,2-u)*110, b=Math.min(v,1-v)*80
+      const d=Math.min(a,b)-.047*Math.max(0,8-Math.abs(a-b))**2+1.85*sand
+      const fill=T.MathUtils.smoothstep(d,1.3,9.6+2.4*brick)
+      data[4*i+2]=185+56*fill+16*brick+11*sand
+      data[4*i+3]=255*(1-fill)
+      relief[i]=fill*(.0032+.0015*brick)+.00056*sand
+    }
   }
   for (let y=0; y<h; y++) for (let x=0; x<w; x++) {
-    const i=y*w+x, l=y*w+(x+w-1)%w, r=y*w+(x+1)%w
-    const dx=(relief[l]-relief[r])*w/(2*1.76)
-    const dy=(relief[(i+w*h-w)%(w*h)]-relief[(i+w)%(w*h)])*h/(2*.64)
-    normal[4*i]=127.5*(1+dx); normal[4*i+1]=127.5*(1+dy)
-    normal[4*i+2]=normal[4*i+3]=255
+    const i=y*w+x, l=x?i-1:i+w-1, r=x===w-1?i-w+1:i+1
+    const a=y?i-w:i+w*(h-1), b=y===h-1?i-w*(h-1):i+w
+    data[4*i]=127.5*(1+(relief[l]-relief[r])*w/(2*1.76))
+    data[4*i+1]=127.5*(1+(relief[a]-relief[b])*h/(2*.64))
   }
-  return { map: tile(wash,w,h,low), normalMap: tile(normal,w,h,low) }
+  return {normalMap:tile(data,w,h,low)}
 }
 
 // Positions are already in site coordinates. edgeDistance carries distances to
@@ -107,7 +110,9 @@ function finishes(lighting, low) {
           varying vec2 vBay;
         #endif
       ` + shader.fragmentShader.replace('#include <normal_fragment_maps>', `
-        #include <normal_fragment_maps>
+        #ifdef ARCH_BRICK
+          vec4 bond = texture2D(normalMap,vNormalMapUv);
+        #endif
         vec4 wash = texture2D(coastalWear,vCoat.xy*vec2(.257,.151))-.5;
         #ifdef ARCH_LOW
           vec4 grain = wash;
@@ -122,21 +127,33 @@ function finishes(lighting, low) {
         #endif
         #ifdef ARCH_GLASS
           // Sealant and accumulated salt along the bottom of a recessed pane.
-          vec2 inset = smoothstep(vec2(.003),vec2(.044)+aa,edge);
-          float seal = 1.-inset.x*inset.y;
+          vec2 inset = smoothstep(vec2(.003),vec2(.041)+aa,edge);
+          float seal = dot(1.-inset,vec2(.04)/(.04+aa));
+          seal = min(seal,1.);
           float film = .45*runs + (1.-smoothstep(0.,.16,vEdges.y))*(.55+wash.r);
           diffuseColor.rgb *= (.95-.54*seal+.16*wash.r)*(1.-.24*damp);
           roughnessFactor += .075*film+.1*seal+.035*grain.a;
           vec2 bow = (vEdges.xy-vEdges.zw)/max(vEdges.xy+vEdges.zw,vec2(.01));
-          vec2 bend = .004*bow+.009*wash.rg+.005*(vBay-.5);
-          normal = normalize(normal + mat3(viewMatrix)*vec3(bend.x,bend.y,-bend.x));
+          vec2 bend = .009*bow+.008*wash.rg+.006*(max(vBay.yx,vec2(0.))-.5);
+          vec3 upright = viewMatrix[1].xyz;
+          vec3 acrossPane = cross(upright,normal);
+          normal = normalize(normal + acrossPane*bend.x + upright*bend.y);
         #else
           float wear = .078*wash.r-.052*runs+.055*grain.b+.061*grain.a;
           diffuseColor.rgb *= (1.+wear)*(1.-damp*vec3(.36,.34,.32));
           roughnessFactor += .083*grain.r+.06*wash.g-.13*damp;
           #ifdef ARCH_BRICK
+            // The mortar takes up moisture first. Washed-out lime high on
+            // the wall gives way to mineral streaks under each drip course.
             float gap = vCoat.z > 19.5 ? 21.51-vCoat.z : min(19.15-vCoat.z,mod(3.75-vCoat.z,3.14));
-            diffuseColor.rgb *= 1.-(.28+.13*runs)*exp(-max(0.,gap)*10.);
+            float drip = exp(-max(0.,gap)*2.6);
+            float splash = 1.-smoothstep(.68,1.74,vCoat.z+.25*wash.r+.13*grain.b);
+            float stain = (.11+.44*runs)*drip+.19*splash+.14*runs+.12*bond.a;
+            float fleck = smoothstep(.31,.57,grain.b+.29*grain.a+.16*wash.r);
+            diffuseColor.rgb *= bond.b*(1.-vec3(.63,.78,.98)*(stain+.18*fleck));
+            diffuseColor.rgb *= 1.-.28*drip*drip*drip;
+            roughnessFactor += .09*bond.a-.18*splash-.08*drip;
+            normal = normalize(tbn*vec3((bond.rg*2.-1.)+.098*grain.ba,1.));
           #else
             // A filtered rolled edge catches the grazing key. Use face derivatives
             // rather than a fixed axis, including on diagonals and roof ribs.
@@ -163,35 +180,75 @@ function finishes(lighting, low) {
         vec3 ray = transformDirectionByInverseViewMatrix(reflect(-geometryViewDir,normal),viewMatrix);
         float lobe = smoothstep(.988,1.,dot(ray,facadeSun));
         float facing = clamp(dot(geometryViewDir,normal),0.,1.);
-        vec3 sky = reflectedLight.indirectSpecular * mix(1.42,3.65,facing);
+        float horizon = smoothstep(-.16,.075,ray.y);
+        vec3 sky = reflectedLight.indirectSpecular * mix(1.12,3.18,facing)*(.48+.52*horizon);
         vec3 gleam = reflectedLight.directSpecular * (.73+.39*lobe);
-        vec3 inside = totalDiffuse * (.48+.23*vBay.y);
-        // A few warm rooms behind the glazing; grouped by bay, not by pixel.
-        float lit = smoothstep(.69,.91,vBay.x)*(1.-smoothstep(-.075,.052,facadeSun.y));
-        inside += vec3(.31,.14,.046)*lit*(.73+.24*wash.r);
-        outgoingLight = (inside+sky+gleam)*(1.-.68*seal-.08*film);
+        float dusk = 1.-smoothstep(-.075,.052,facadeSun.y);
+        vec3 inside = totalDiffuse * (.42+.2*vBay.y);
+        // Opaque, depth-writing panes. Project the sightline into a shallow
+        // reveal and onto an interior plane, independent of facade rotation.
+        vec2 slope = vec2(dot(geometryViewDir,acrossPane),dot(geometryViewDir,upright))/max(.12,facing);
+        vec2 size = vEdges.xy+vEdges.zw;
+        vec2 back = vEdges.xy-slope*.135;
+        vec2 reveal = smoothstep(-aa,aa,min(back,size-back));
+        float openPane = reveal.x*reveal.y;
+        if (vBay.x < -.5) {
+          // The lantern's annular Fresnel optic is shared across all 16
+          // panes. Use one cylinder in site space to keep the rings aligned.
+          vec3 eye = cameraPosition-vec3(41.,23.44,-63.);
+          vec3 dir = transformDirectionByInverseViewMatrix(-geometryViewDir,viewMatrix);
+          vec2 axis = dir.xz*inversesqrt(max(.001,dot(dir.xz,dir.xz)));
+          float offset = dot(eye.xz,vec2(-axis.y,axis.x));
+          float chord = sqrt(max(0.,.84*.84-offset*offset));
+          float lensY = eye.y-(dot(eye.xz,axis)+chord)*dir.y/max(.1,length(dir.xz));
+          float rim = max(abs(offset)-.84,abs(lensY)-.78);
+          float blur = max(.008,fwidth(rim));
+          float lens = 1.-smoothstep(-blur,blur,rim);
+          float rings = cos(72.*lensY)*(1.-smoothstep(.018,.052,fwidth(lensY)));
+          float core = exp(-3.8*offset*offset-6.*lensY*lensY);
+          inside *= .5+.96*lens;
+          inside += lens*(.88+.23*rings)*(sky*.44+vec3(1.,.66,.31)*dusk*(.7+6.*core));
+        } else {
+          // A rolled shade and recessed slats, fading to their average
+          // reflectance when a pixel covers more than half a slat.
+          float depthY = vEdges.y-.36*slope.y;
+          float shadeY = size.y*(.56+.39*vBay.x)-depthY;
+          float penumbra = .012+aa.y;
+          float shade = smoothstep(-penumbra,penumbra,-shadeY);
+          float slats = cos(84.*depthY)*(1.-smoothstep(.015,.037,fwidth(depthY)));
+          inside *= mix(.7,1.8+.42*slats,shade)*(.46+.54*openPane);
+          float lit = smoothstep(.69,.91,vBay.x)*dusk;
+          inside += vec3(.33,.151,.054)*lit*(.67+.22*wash.r)*(.45+.55*openPane)*(1.-.62*shade);
+        }
+        outgoingLight = (inside*(.34+.66*facing)+sky+gleam)*(1.-.68*seal-.08*film);
         #include <opaque_fragment>`)
     }
     return material
   }
   return {
-    solid: finish('ARCH_COAT',.8,0), alloy: finish('ARCH_ALLOY',.32,.47),
+    weather: weather.value, solid: finish('ARCH_COAT',.8,0), alloy: finish('ARCH_ALLOY',.32,.47),
     brick: finish('ARCH_BRICK',.84,0,masonry(low)), glass: finish('ARCH_GLASS',.165,.18)
   }
 }
 
 // East is +X. Facades are drawn looking at their local +Z face, in metres.
-export function buildings(scene, block, lighting = {}, low = false) {
+// The collision audit uses the same authoring pass without yielding frames.
+export function buildings(...args) {
+  for (const _ of neighbourhoods(...args)) { /* finish synchronously */ }
+}
+export function* neighbourhoods(scene, block, lighting = {}, low = false) {
   const pi = Math.PI, east = pi / 2, north = pi, west = -east
   const { sin, cos, tan } = Math
   const white = 0xf4f1e8, stone = 0xb5b0a6, silver = 0xb9c3c8, zinc = 0x737e85
   const iron = 0x344048, seal = 0x22292c, pane = 0x42606b, warm = 0xad855b
   const group = new T.Group()
   group.name = '호미곶 건축'
+  scene.add(group)
   // The original site stream after 512 × 256 paint samples. Keep layout and
   // opening colours independent of material detail and device quality.
   const rand = randomStream(3264873162), detail = randomStream(1947)
-  const { solid, alloy, brick, glass } = finishes(lighting,low)
+  const { weather, solid, alloy, brick, glass } = finishes(lighting,low)
+  yield
 
   // One atlas for painted fascia lettering. No page elements or downloaded fonts.
   const atlas = typeof document !== 'undefined' ? document.createElement('canvas') : null
@@ -208,7 +265,7 @@ export function buildings(scene, block, lighting = {}, low = false) {
   }
 
   // Indexed flat-shaded patches batched by material and neighbourhood for frustum culling.
-  const batches = new Map(), tint = new T.Color()
+  const batches = new Map(), tint = new T.Color(), palette = new Map()
   let ox, oz, c, s
   function frame(x, z, yaw = 0) { ox = x; oz = z; c = cos(yaw); s = sin(yaw) }
   function flush(name) {
@@ -218,14 +275,27 @@ export function buildings(scene, block, lighting = {}, low = false) {
       g.setAttribute('color', new T.Uint8BufferAttribute(b.rgb, 3, true))
       if (b.uv.length) g.setAttribute('uv', new T.Float32BufferAttribute(b.uv, 2))
       if (b.edges.length) g.setAttribute('edgeDistance', new T.Uint16BufferAttribute(b.edges, 4))
-      g.setIndex(b.index)
-      g.computeVertexNormals()
+      g.setAttribute('normal', new T.Int16BufferAttribute(b.normals, 3, true))
+      const coarse = b.index.length
+      g.setIndex(b.trim.length ? b.index.concat(b.trim) : b.index)
       g.computeBoundingSphere()
       const mesh = new T.Mesh(g, material)
       mesh.name = name
       mesh.castShadow = material !== lettering
       mesh.receiveShadow = true
       mesh.matrixAutoUpdate = false
+      // Keep fine ironwork and returns at the tail of this same draw. Use
+      // distance to the nearest possible face and widen the range for zoom.
+      if (b.trim.length && coarse) {
+        const {center,radius}=g.boundingSphere, full=g.index.count
+        mesh.onBeforeShadow = () => g.setDrawRange(0,coarse)
+        let near=true
+        mesh.onBeforeRender = (_,scene,camera) => {
+          const distance = camera.position.distanceTo(center)-radius
+          near = distance < (near?56:49)*Math.max(1,camera.projectionMatrix.elements[5]*.5)
+          g.setDrawRange(0,near?full:coarse)
+        }
+      }
       group.add(mesh)
     }
     batches.clear()
@@ -233,28 +303,49 @@ export function buildings(scene, block, lighting = {}, low = false) {
   function patch(points, color, material = solid, uv, shade) {
     let b = batches.get(material)
     if (!b) {
-      b = { p: [], rgb: [], index: [], uv: [], edges: [] }
+      b = { p: [], rgb: [], normals: [], index: [], trim: [], uv: [], edges: [] }
       batches.set(material, b)
     }
     const first = b.p.length / 3
     const profile = material === alloy || material === glass || (material === solid && !low)
     const quad = profile && points.length === 4
-    const length = ([x,y,z]) => Math.round(512*Math.hypot(x-points[0][0],y-points[0][1],z-points[0][2]))
-    const w = quad ? length(points[1]) : 0, h = quad ? length(points[3]) : 0
+    // Disjoint patches: calculate each face normal once, before rounding
+    // the site positions to float32 (important on millimetre-thin profiles).
+    const a=points[0], r=points[1], t=points[points.length-1]
+    const ax=r[0]-a[0], ay=r[1]-a[1], az=r[2]-a[2]
+    const bx=t[0]-a[0], by=t[1]-a[1], bz=t[2]-a[2]
+    const nx=ay*bz-az*by, ny=az*bx-ax*bz, nz=ax*by-ay*bx
+    const scale=32767/(Math.sqrt(nx*nx+ny*ny+nz*nz)||1)
+    const X=Math.round((nx*c+nz*s)*scale), Y=Math.round(ny*scale), Z=Math.round((nz*c-nx*s)*scale)
+    const w = quad ? Math.round(512*Math.sqrt(ax*ax+ay*ay+az*az)) : 0
+    const h = quad ? Math.round(512*Math.sqrt(bx*bx+by*by+bz*bz)) : 0
+    // Retain the gallery silhouette at distance. On the low path the
+    // painted trim has no edge attribute, but it still benefits from LOD.
+    const narrow = (material===alloy || material===solid) && points.length===4 &&
+      Math.min(ax*ax+ay*ay+az*az,bx*bx+by*by+bz*bz)<.06*.06
+    const indices = narrow && (a[1]<19 || Math.max(ax*ax+ay*ay+az*az,bx*bx+by*by+bz*bz)<.0225) ? b.trim : b.index
     const film = material === glass ? detail() : 0
-    tint.setHex(color)
+    // A handful of paints cover tens of thousands of facets. Convert from
+    // sRGB only once per paint, not once per quad.
+    let paint = palette.get(color)
+    if (!paint) {
+      tint.setHex(color)
+      paint = [Math.round(255*tint.r),Math.round(255*tint.g),Math.round(255*tint.b)]
+      palette.set(color,paint)
+    }
     for (let i = 0; i < points.length; i++) {
-      const [x, y, z] = points[i]
+      const p = points[i], x=p[0], y=p[1], z=p[2]
       b.p.push(ox + x * c + z * s, y, oz + z * c - x * s)
-      const k = 255 * (shade ? shade[i] : 1)
-      b.rgb.push(Math.round(tint.r * k), Math.round(tint.g * k), Math.round(tint.b * k))
+      b.normals.push(X,Y,Z)
+      if (shade) b.rgb.push(Math.round(paint[0]*shade[i]), Math.round(paint[1]*shade[i]), Math.round(paint[2]*shade[i]))
+      else b.rgb.push(paint[0],paint[1],paint[2])
       if (material === glass) b.uv.push(uv ?? 0,film)
       else if (uv) b.uv.push(uv[i * 2], uv[i * 2 + 1])
       if (quad) {
         const u = i===1 || i===2 ? w : 0, v = i>=2 ? h : 0
         b.edges.push(u,v,w-u,h-v)
       } else if (profile) b.edges.push(512,512,512,512)
-      if (i >= 2) b.index.push(first, first + i - 1, first + i)
+      if (i >= 2) indices.push(first, first + i - 1, first + i)
     }
   }
   function panel(x, y, z, w, h, color, material, uv, shade) {
@@ -288,20 +379,22 @@ export function buildings(scene, block, lighting = {}, low = false) {
   }
   function label(text, x, y, z, w, h, color = white) {
     if (!ctx) return
-    if (!cells.has(text)) cells.set(text, cells.size)
-    const slot = cells.get(text)
+    const slot = cells.get(text) ?? cells.size
     const l = (slot % 4) * 512, t = Math.floor(slot / 4) * 128
-    ctx.clearRect(l, t, 512, 128)
-    ctx.fillStyle = '#fff'
-    ctx.font = '800 94px "Apple SD Gothic Neo", "Malgun Gothic", sans-serif'
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'middle'
-    ctx.fillText(text, l + 256, t + 68, 488)
+    if (!cells.has(text)) {
+      cells.set(text,slot)
+      ctx.fillStyle = '#fff'
+      ctx.font = '800 94px "Apple SD Gothic Neo", "Malgun Gothic", sans-serif'
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      ctx.fillText(text, l + 256, t + 68, 488)
+      lettering.map.needsUpdate = true
+    }
     const a = (l+5)/2048, b = (l+507)/2048, v = 1-(t+124)/1024, u = 1-(t+4)/1024
     panel(x,y,z,w,h,color,lettering,[a,v,b,v,b,u,a,u])
   }
   // Radius arguments are measured to the flat, not the corner.
-  function drum(x, z, n, y0, y1, r0, r1, color, material = solid, cap = true) {
+  function drum(x, z, n, y0, y1, r0, r1, color, material = solid, cap = true, bay = null) {
     const step = 2*pi/n, k = tan(pi/n)
     const rim = []
     for (let i = 0; i < n; i++) {
@@ -310,7 +403,7 @@ export function buildings(scene, block, lighting = {}, low = false) {
       // Centre the bond so a taper cuts bricks at the arrises instead of
       // stretching them across the diagonal of a triangulated face.
       const u = i*3/8
-      const uv = material === brick ? [u-a/1.76,y0/.64,u+a/1.76,y0/.64,u+b/1.76,y1/.64,u-b/1.76,y1/.64] : null
+      const uv = material === brick ? [u-a/1.76,y0/.64,u+a/1.76,y0/.64,u+b/1.76,y1/.64,u-b/1.76,y1/.64] : bay
       patch([[-a,y0,r0],[a,y0,r0],[b,y1,r1],[-b,y1,r1]], color, material, uv)
       rim.push([-b*c+r1*s,y1,r1*c+b*s])
     }
@@ -321,8 +414,14 @@ export function buildings(scene, block, lighting = {}, low = false) {
     const n = Math.ceil(w/spacing)
     // Posts terminate inside the deck and handrail. Adjacent octants share a
     // corner post; open balconies need the last one as well.
-    for (let i=0;i<n+(closed?0:1);i++)
-      box(-w/2+w*i/n,y+.53,z,.042,1.06,.042,iron,alloy,false)
+    for (let i=0;i<n+(closed?0:1);i++) {
+      const x=-w/2+w*i/n
+      box(x,y+.53,z,.042,1.06,.042,iron,alloy,false)
+      if (!(i%3)) {
+        box(x,y+.035,z,.106,.07,.094,zinc,alloy)
+        box(x,y+.987,z,.072,.054,.064,0x62737b,alloy,false)
+      }
+    }
     for (const h of [.17,.59,1.04]) box(0,y+h,z,w+.025,h===1.04 ? .055 : .032,.045,h===1.04?0x48545a:iron,alloy)
   }
 
@@ -375,7 +474,15 @@ export function buildings(scene, block, lighting = {}, low = false) {
           const bead=f*(w/2-.024)
           bar([bead,y,d+.048],[bead,top,dt+.048],.034,door?iron:stone,alloy,.04)
           if (door) {
-            for (const j of [.44,1.28]) box(f*.312,y+j,d-.073*j+.055,.49,.62,.065,0x555d5d)
+            for (const j of [.44,1.28]) {
+              const front=d-.073*j+.088
+              box(f*.312,y+j,front-.033,.49,.62,.065,0x555d5d)
+              panel(f*.312,y+j,front,.418,.55,0x313c3e)
+              panel(f*.312,y+j,front+.003,.386,.512,0x475253)
+            }
+            for (const j of [.31,1.62]) box(f*.58,y+j,d-.073*j+.055,.085,.123,.036,zinc,alloy)
+            // The glazed fanlight sits just above the door transom.
+            panel(f*.312,y+2.105,dt+.071,.53,.294,0x344956,glass,.76)
             // Return the paired bronze pulls into the sloping door leaves.
             for (const j of [.92,1.2]) box(f*.112,y+j,d-.073*j+.07,.052,.042,.105,warm,alloy)
             box(f*.112,1.51,d+.04,.038,.34,.052,warm,alloy)
@@ -428,7 +535,7 @@ export function buildings(scene, block, lighting = {}, low = false) {
     lantern(22.43,0,1.64,1.7,zinc)
     lantern(22.43,.14,1.7,1.7,iron)
     lantern(22.57,0,1.7,1.53,zinc)
-    lantern(22.57,1.74,1.53,1.53,0x709097,glass)
+    drum(x,z,16,22.57,24.31,1.53,1.53,0x709097,glass,false,-1)
     for (let i=0;i<16;i++) {
       frame(x,z,i*pi/8)
       box(-1.53*tan(pi/16),23.44,1.55,.058,1.78,.075,iron,alloy)
@@ -447,6 +554,7 @@ export function buildings(scene, block, lighting = {}, low = false) {
   }
   lighthouse()
   flush('호미곶등대')
+  yield
 
   // Glazing strips with individual solar films, transoms, drip cap and deep sill.
   function windows(x,base,z,w,h,count,door=false,trim=silver) {
@@ -488,6 +596,8 @@ export function buildings(scene, block, lighting = {}, low = false) {
       for (const f of [-1,1]) {
         box(x+f*step,base+h*.38,z+.09,.08,h*.76,.1,trim,frameMat,false)
         box(x+f*.114,base+1.03,z+.146,.037,.59,.047,silver,alloy)
+        for (const j of [.8,1.26]) box(x+f*.114,base+j,z+.089,.049,.047,.114,zinc,alloy)
+        panel(x+f*step*.5,base+.158,z+.079,step-.084,.21,zinc,alloy)
       }
       panel(x,base+.51,z+.084,step*2,.105,white)
     }
@@ -516,7 +626,15 @@ export function buildings(scene, block, lighting = {}, low = false) {
     const sideways=Math.abs(yaw)===east
     block(x,z,sideways?d:w,sideways?w:d)
     frame(x,z,yaw)
-    box(0,h/2,0,w,h,d,color,solid,false)
+    // Sky occlusion under the continuous eave and splash line above plinth.
+    for (let i=0;i<4;i++) {
+      frame(x,z,yaw+i*east)
+      const width=i%2?d:w, front=(i%2?w:d)/2
+      panel(0,.58,front,width,1.16,color,solid,null,[.5,.5,1,1])
+      panel(0,h/2+.32,front,width,h-1.68,color)
+      panel(0,h-.26,front,width,.52,color,solid,null,[1,1,.52,.52])
+    }
+    frame(x,z,yaw)
     box(0,.238,0,w+.13,.48,d+.13,stone)
     box(0,h-.23,0,w+.14,.13,d+.14,zinc)
     box(0,h-.069,0,w+.32,.16,d+.32,white)
@@ -548,6 +666,7 @@ export function buildings(scene, block, lighting = {}, low = false) {
   lodge(50.5,-85.5,19,11,north,4.04,false)
   lodge(19.5,-108,21,22,0,6.35,true,'등대역사관')
   flush('등대 관사와 역사관')
+  yield
 
   // Museum wings around a south forecourt; glazed link and circular entry rotunda.
   function wing(x,z,w,d,h,yaw,color) {
@@ -594,6 +713,7 @@ export function buildings(scene, block, lighting = {}, low = false) {
   box(0,7.02,11.78,13.12,1.7,.33,white)
   label('국립등대박물관',0,7.02,11.97,10.4,1.53,iron)
   flush('국립등대박물관')
+  yield
 
   // East-facing crescent: segmented silver rainscreen and recessed ribbon windows.
   function memorial() {
@@ -660,6 +780,7 @@ export function buildings(scene, block, lighting = {}, low = false) {
   }
   memorial()
   flush('새천년기념관')
+  yield
 
   // Shell stage. Each arched rib flares out from the narrower rear service wall.
   function stage() {
@@ -708,6 +829,7 @@ export function buildings(scene, block, lighting = {}, low = false) {
   }
   stage()
   flush('해맞이광장 야외무대')
+  yield
 
   const shops = [
     '해맞이식당','바다마을','호미곶 기념품','해돋이 카페','동해 횟집','포항물회',
@@ -782,11 +904,13 @@ export function buildings(scene, block, lighting = {}, low = false) {
   shop(6,20.91,71.29,14.69,14.19,west,1)
   shop(7,-.54,79.05,14.56,15.27,0,2)
   flush('광장 상가')
+  yield
   for(let j=0;j<5;j++) {
     const d=13.5+rand()*2.8
     shop(8+j,49-d/2,96+j*12,10.55+rand()*.99,d,east,[2,1,2,1,3][j])
     shop(13+j,19.54,96+j*12,10.32+rand()*.87,14.72,east,1+j%2)
   }
   flush('해안 상가')
-  scene.add(group)
+  // Only now are the last characters in the shared shop atlas painted.
+  return [lettering?.map,weather,brick.normalMap].filter(Boolean)
 }

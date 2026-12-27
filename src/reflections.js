@@ -21,11 +21,16 @@ export function mirrorPass(renderer,scene,camera,water,low){
  const mat=water.material.uniforms
  mat.reflection.value=target.texture
  const position=new T.Vector3(),look=new T.Vector3(),last=new T.Matrix4(),old=new T.Color()
- let dirty=true
- const draw=()=>{
+ let dirty=true,stamp=-Infinity
+ const draw=(now,quality)=>{
   camera.updateMatrixWorld()
   if(!dirty&&last.equals(camera.matrixWorld)&&mirror.fov===camera.fov&&mirror.aspect===camera.aspect)return
-  dirty=false;last.copy(camera.matrixWorld)
+  // Reprojection uses the saved matrix as well as the old texture. Expand
+  // the capture so waves near the screen edge can sample off-screen rock.
+  const interval=quality<.72?82:quality<.89?48:low?30:0
+  if(!dirty&&now-stamp<interval&&camera.aspect===mirror.aspect&&Math.abs(mirror.fov-camera.fov)<1)return
+  dirty=false;stamp=now;last.copy(camera.matrixWorld)
+  mirror.zoom=.83
   mirror.fov=camera.fov;mirror.aspect=camera.aspect;mirror.near=.08;mirror.far=550;mirror.updateProjectionMatrix()
   position.copy(camera.position);position.y=2*plane-position.y;mirror.position.copy(position)
   camera.getWorldDirection(look);look.y*=-1;mirror.lookAt(look.add(position));mirror.updateMatrixWorld()
