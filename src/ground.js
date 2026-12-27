@@ -36,6 +36,9 @@ export function ground(scene,nav,low,lighting={}){
  const shadows=[],shade=(x,y,z,w,d)=>shadows.push([x,y,z,w,d])
  shade(0,.021,0,14.6,14.6);shade(41,-.015,-63,12,12)
  const stone=surface('stone',rand,low),grass=surface('grass',rand,low),wood=surface('wood',rand,low),tar=surface('tar',rand,low)
+ // Start a separate placement stream at the legacy 1024px finish seed. The
+ // number of canvas grain samples must not change where anyone can walk.
+ state=1487584939
  const metal=new T.MeshStandardMaterial({vertexColors:true,roughness:.41,metalness:.37}),plain=new T.MeshStandardMaterial({vertexColors:true,roughness:.82}),lit=new T.MeshBasicMaterial({vertexColors:true}),piles=new Map()
  function put(geo,mat,color,x,y,z,rotation=0,uv=0){
   if(geo.index)geo=geo.toNonIndexed()

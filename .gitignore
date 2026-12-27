@@ -2,3 +2,6 @@ node_modules/
 .shots/
 .playwright-cli/
 .DS_Store
+.wrangler/
+.dev.vars*
+.env*

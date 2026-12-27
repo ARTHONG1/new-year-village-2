@@ -20,6 +20,10 @@ try{for(const mobile of [false,true]){
  page.on('console',m=>{if(['error','warning'].includes(m.type())){const text=m.text();if(issues.length<3)console.log(text.slice(0,1000));issues.push(text.slice(0,130))}})
  await page.goto(url,{waitUntil:'domcontentloaded'})
  await page.waitForFunction(()=>document.body.classList.contains('ready')||document.querySelector('main').textContent.includes('WebGL'))
+ if(await page.locator('#pick').count()){
+  await page.getByRole('button',{name:'남자'}).click()
+  await page.waitForFunction(()=>__homi.view.active&&__homi.view.third===true&&Math.abs(__homi.camera.fov-(innerWidth<innerHeight?64:54))<.01)
+ }
  assert.equal(await page.locator('main').textContent(),'')
  const pose=()=>page.evaluate(()=>({...__homi.p}))
  const frames=n=>page.evaluate(n=>new Promise(r=>{function next(){if(--n<=0)r();else requestAnimationFrame(next)}requestAnimationFrame(next)}),n)
@@ -51,6 +55,6 @@ try{for(const mobile of [false,true]){
   for(const [id,x,z,a,b] of [['square',-14,-2,.13,.113],['west',14,3,Math.PI+.185,.105],['tower',57,-33,-2.06,.27],['deck',114,-77,.07,-.052],['rocks',169,-64,2.35,-.038],['coast',80,4,-.22,-.01],['hall',-166,-9,Math.PI,.1]]){await view(x,z,a,b);await snap(id)}
   await view(104,-77,0,0);await page.keyboard.down('Shift');await page.keyboard.down('w');await page.waitForFunction(()=>__homi.p.x>142);await page.keyboard.up('w');await page.keyboard.up('Shift');await frames(15);assert((await pose()).x>142)
  }
- assert(!requests.some(x=>!x.startsWith(url)),JSON.stringify(requests));assert.equal(issues.length,0,issues.slice(0,3).join(';'))
+ assert(!requests.some(x=>!x.startsWith(url.split('?')[0])),JSON.stringify(requests));assert.equal(issues.length,0,issues.slice(0,3).join(';'))
  report.push({profile,opts,still,walking,issues,requests});console.log(profile,'walk',walking);await page.close()
 }}finally{await browser.close();writeFileSync(dir+'metrics.json',JSON.stringify(report,null,2))}

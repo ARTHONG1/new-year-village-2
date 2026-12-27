@@ -16,6 +16,11 @@ try{for(const [profile,w,h] of [['pc',1440,810],['phone',390,844],['wide',844,39
  const base=Date.parse('2027-01-01T07:47:00+09:00')
  await page.clock.setFixedTime(new Date(base))
  await page.goto(url);await page.waitForFunction(()=>window.__homi?.frames>=8||document.querySelector('main').innerText.includes('WebGL'))
+ if(await page.locator('#pick').count()){
+  await page.getByRole('button',{name:'남자'}).click()
+  await page.getByRole('button',{name:'풍경 보기'}).click()
+  await page.waitForFunction(()=>__homi.view.active&&__homi.view.third===false&&Math.abs(__homi.camera.fov-(innerWidth<innerHeight?36:21))<.01)
+ }
  assert.equal(await page.locator('main').innerText(),'');assert(!errors.length)
  const frames=n=>page.evaluate(n=>new Promise(resolve=>{function next(){if(--n<=0)resolve();else requestAnimationFrame(next)}requestAnimationFrame(next)}),n)
  const save=async(name,pose,fov,at=4)=>{
@@ -36,5 +41,5 @@ try{for(const [profile,w,h] of [['pc',1440,810],['phone',390,844],['wide',844,39
   if(!mobile){for(const [name,p] of [['paving',[-9,2,-.2,-.54]],['window',[43,-54,-1.72,.18]],['timber',[145,-76,.55,-.47]],['side',[90,-57,.99,-.015]],['trees',[30,-28,-1.6,.23]]])v[name]=await save(name,p,walk)}
  }
  if(id!=='before'){for(const t of [6.65,10.5,18,95,360])v['time'+t]=await save('time'+t,[78.8,-20.16,.499,.018],lens,t)}
- assert(!errors.length);assert(!requests.some(x=>!x.startsWith(url)));data.push({profile,requests,errors,v});await page.close()
+ assert(!errors.length);assert(!requests.some(x=>!x.startsWith(url.split('?')[0])));data.push({profile,requests,errors,v});await page.close()
 }}finally{await browser.close();writeFileSync(out+'/views.json',JSON.stringify(data,null,2))}

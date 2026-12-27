@@ -17,6 +17,11 @@ try{for(const [name,width,height] of [['pc',1440,810],['phone',390,844],['wide',
  // Fixed only in this browser test. The public site always reads its clock.
  await page.clock.setFixedTime(new Date('2027-01-01T07:47:00+09:00'))
  await page.goto(url);await page.waitForFunction(()=>window.__homi?.frames>15)
+ if(await page.locator('#pick').count()){
+  await page.getByRole('button',{name:'남자'}).click()
+  await page.getByRole('button',{name:'풍경 보기'}).click()
+  await page.waitForFunction(()=>__homi.view.active&&__homi.view.third===false&&Math.abs(__homi.camera.fov-(innerWidth<innerHeight?36:21))<.01)
+ }
  if(mode==='film'){
   mkdirSync(out+'/frames',{recursive:true});await page.waitForFunction(()=>+getComputedStyle(document.querySelector('small')).opacity===0)
   for(let i=0;i<240;i++){
@@ -78,7 +83,7 @@ try{for(const [name,width,height] of [['pc',1440,810],['phone',390,844],['wide',
   await sample('shore',[['breakers',.23,.41,.41,.18]],lens===36?64:54)
   return {fps,lens,sun4,positions,tests,objects:objects.slice(0,12),webglError:gl.getError()}
  },{mobile,width,height})
- assert(result.tests.hand[0].maxAverageSwing<1,'sky flicker at fixed time');assert(result.tests.hand[1].oneFramePulsePercent<.1,'distant water pulse');assert(result.tests.hand[1].meanDelta>.01);assert(result.tests.shore[0].meanDelta>.1);assert.equal(result.webglError,0);assert(!issues.length,issues.join(';'));assert(requests.every(u=>u.startsWith(url)))
+ assert(result.tests.hand[0].maxAverageSwing<1,'sky flicker at fixed time');assert(result.tests.hand[1].oneFramePulsePercent<.1,'distant water pulse');assert(result.tests.hand[1].meanDelta>.01);assert(result.tests.shore[0].meanDelta>.1);assert.equal(result.webglError,0);assert(!issues.length,issues.join(';'));assert(requests.every(u=>u.startsWith(url.split('?')[0])))
  console.log(name,result.sun4,result.tests.hand.map(q=>[q.zone,q.meanDelta,q.p99,q.maxAverageSwing,q.oneFramePulsePercent]),result.tests.shore[0].meanDelta)
  data.push({name,...result,issues,requests});await page.close()
 }}finally{await browser.close();if(mode!=='film')writeFileSync(out+'/motion.json',JSON.stringify(data,null,2))}

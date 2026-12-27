@@ -14,6 +14,10 @@ try{for(const [name,width,height] of [['pc',1440,810],['phone',390,844],['wide',
  const page=await browser.newPage({viewport:{width,height},deviceScaleFactor:mobile?3:1,isMobile:mobile,hasTouch:mobile})
  page.on('console',m=>{if(['error','warning'].includes(m.type()))errors.push(m.text().slice(0,1000))});page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>requests.push(r.url()))
  await page.goto(url);await page.waitForFunction(()=>window.__homi?.frames>25)
+ if(await page.locator('#pick').count()){
+  await page.getByRole('button',{name:'남자'}).click()
+  await page.waitForFunction(()=>__homi.view.active&&__homi.view.third===true&&Math.abs(__homi.camera.fov-(innerWidth<innerHeight?64:54))<.01)
+ }
  const init=await page.evaluate(()=>{const h=__homi,g=h.renderer.getContext(),ext=g.getExtension('WEBGL_debug_renderer_info');return {renderer:ext&&g.getParameter(ext.UNMASKED_RENDERER_WEBGL),fov:h.camera.fov,quality:h.quality,readyMs:Math.round(performance.now()),p:{...h.p},webgl:g.getParameter(g.VERSION),credit:document.querySelector('a').innerText}})
  const bench=async(n,walking=false)=>page.evaluate(async ({n,walking})=>{
   const h=__homi,r=h.renderer,frames=[],stats=[],stamp=()=>new Promise(requestAnimationFrame)
@@ -43,9 +47,9 @@ try{for(const [name,width,height] of [['pc',1440,810],['phone',390,844],['wide',
  }
  await page.waitForFunction(expected=>Math.abs(__homi.camera.fov-expected)<.01,name==='phone'?64:54,{timeout:3500});transition.push(await frame())
  const entry=transition[0],mid=transition[2],end=transition[3]
- assert.equal(entry.fov,name==='phone'?36:21);assert(mid.fov>entry.fov&&mid.fov<end.fov);assert(mid.p.yaw>entry.p.yaw+.02&&Math.hypot(mid.p.x-entry.p.x,mid.p.z-entry.p.z)>.12)
+ assert.equal(entry.fov,name==='phone'?64:54);assert.equal(mid.fov,end.fov);assert(mid.p.yaw>entry.p.yaw+.02&&Math.hypot(mid.p.x-entry.p.x,mid.p.z-entry.p.z)>.12)
  const rotate=await bench(300,true)
- assert(rotate.timing.deg>=360&&rotate.timing.dist>5);assert.equal(errors.length,0,errors.join('\n'));assert(requests.every(x=>x.startsWith(url)))
+ assert(rotate.timing.deg>=360&&rotate.timing.dist>5);assert.equal(errors.length,0,errors.join('\n'));assert(requests.every(x=>x.startsWith(url.split('?')[0])))
  const result={name,width,height,mobileEmulated:mobile,browser:browser.version(),init,still,transition,rotate,requests,errors};reports.push(result)
  console.log(name,init.renderer,transition.map(x=>+x.fov.toFixed(2)),{still:still.timing,moving:rotate.timing});await page.close()
 }}finally{await browser.close();writeFileSync(out+'/timings.json',JSON.stringify(reports,null,2))}

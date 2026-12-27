@@ -22,6 +22,11 @@ function monitor(p){
 }
 async function enter(p){
  await p.goto(url);await p.waitForFunction(()=>window.__homi?.frames>8||document.querySelector('main').textContent.includes('WebGL'))
+ if(await p.locator('#pick').count()){
+  await p.getByRole('button',{name:'남자'}).click()
+  await p.getByRole('button',{name:'풍경 보기'}).click()
+  await p.waitForFunction(()=>__homi.view.active&&__homi.view.third===false&&Math.abs(__homi.camera.fov-(innerWidth<innerHeight?36:21))<.01)
+ }
  assert.equal(await p.locator('main').innerText(),'');assert.deepEqual(report.issues,[])
 }
 async function sample(p,id,ms){
@@ -95,6 +100,7 @@ try{
  await live.waitForFunction(()=>+getComputedStyle(document.querySelector('small')).opacity<.01)
  report.real={elapsed,entry:await sample(live,'actual')}
  const before=report.real.entry;await live.reload();await live.waitForFunction(()=>window.__homi?.frames>5)
+ if(await live.locator('#pick').count()){await live.getByRole('button',{name:'남자'}).click();await live.getByRole('button',{name:'풍경 보기'}).click()}
  const after=await sample(live);assert(after.now>before.now&&after.now-before.now<30000);report.real.reload=after
  console.log('Real',before.clock,before.labels,elapsed);await live.close()
  for(const [name,width,height,timezoneId] of profiles){
@@ -123,6 +129,11 @@ try{
   const noon=await save('noon',Date.parse('2027-01-01T12:27:00+09:00'))
   assert(noon.direct>5&&noon.sun[1]>.47&&noon.probe>late.probe);assert.deepEqual(noon.pose,late.pose)
   const west=async yaw=>p.evaluate(y=>{__homi.p.yaw=y},yaw)
+  // A network seat change or test pose alone must never open the lens.
+  // Start the turn with real input, then align the sunset sample precisely.
+  await p.keyboard.down('e')
+  await p.waitForFunction(y=>__homi.p.yaw>y+.04,dawn.pose.yaw,{timeout:3000})
+  await p.keyboard.up('e')
   await west(sunAt(year.set-600000).yaw);await p.waitForFunction(()=>__homi.camera.fov>53)
   const evening=await save('evening',year.set-600000),dusk=await save('dusk',year.set+300000)
   assert(evening.sun[0]<0&&evening.direct>0&&dusk.direct===0)

@@ -11,6 +11,10 @@ try{
  const issues=[],requests=[]
  p.on('pageerror',e=>issues.push(e.message));p.on('console',m=>{if(['error','warning'].includes(m.type()))issues.push(m.text())});p.on('request',r=>requests.push(r.url()))
  await p.goto(url);await p.waitForFunction(()=>window.__homi?.frames>5)
+ if(await p.locator('#pick').count()){
+  await p.getByRole('button',{name:'남자'}).click()
+  await p.waitForFunction(()=>__homi.view.active&&__homi.view.third===true&&Math.abs(__homi.camera.fov-(innerWidth<innerHeight?64:54))<.01)
+ }
  const route=await p.evaluate(()=>{
   const {nav}=__homi,points=[[79,-14],[70,-15],[45,-13],[12,-10],[-15,-10],[-196,-10],[1,-14],[53,-35],[41,-53],[70,-46],[90,-57],[104,-77],[146,-77],[170,-65]]
   const result=[]
@@ -50,7 +54,7 @@ try{
  await p.waitForFunction(()=>document.querySelector('main').textContent.includes('복구'));await p.evaluate(()=>loss.restoreContext());await p.waitForFunction(n=>__homi.frames>n+4&&document.querySelector('main').textContent==='',f)
  const restored=await p.evaluate(()=>{const h=__homi,g=h.renderer.getContext();return {lost:g.isContextLost(),error:g.getError(),triangles:h.renderer.info.render.triangles,env:h.scene.environment?.isCubeTexture,shadow:h.renderer.shadowMap.enabled}})
  assert(restored.shadow)
- console.log('context restored',restored,{issues,requests});assert(!restored.lost&&!restored.error&&restored.triangles>10000&&restored.env);assert.equal(issues.length,0);assert(requests.every(x=>x.startsWith(url)))
+ console.log('context restored',restored,{issues,requests});assert(!restored.lost&&!restored.error&&restored.triangles>10000&&restored.env);assert.equal(issues.length,0);assert(requests.every(x=>x.startsWith(url.split('?')[0])))
  const q=await browser.newPage();await q.addInitScript(()=>{const real=HTMLCanvasElement.prototype.getContext;HTMLCanvasElement.prototype.getContext=function(k,...a){return k.startsWith('webgl')?null:real.call(this,k,...a)}});await q.goto(url);await q.waitForFunction(()=>document.querySelector('main').textContent.includes('WebGL 2'));console.log('WebGL message ok')
  if(process.argv[3]){
   mkdirSync(dirname(process.argv[3]),{recursive:true})

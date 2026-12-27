@@ -32,7 +32,16 @@ export function navigation(){
  const round=(x,z,r)=>circles.push([x,z,r+.3])
  function valid(x,z){
   if(!inside(x,z,land)&&!piers.some(p=>distance(x,z,p)<1.48)&&!decks.some(([a,b,r])=>Math.hypot(x-a,z-b)<r-.38))return false
+  return clear(x,z)
+ }
+ // Camera rays can pass over the sea but never behind a building or tree.
+ function clear(x,z){
   return !boxes.some(([a,b,u,v])=>Math.abs(x-a)<u&&Math.abs(z-b)<v)&&!circles.some(([a,b,r])=>(x-a)**2+(z-b)**2<r*r)
+ }
+ function sight(x,z,dx,dz){
+  const n=Math.max(1,Math.ceil(Math.hypot(dx,dz)/.18))
+  for(let i=1;i<=n;i++)if(!clear(x+dx*i/n,z+dz*i/n))return (i-1)/n
+  return 1
  }
  function move(pos,dx,dz){
   const n=Math.max(1,Math.ceil(Math.hypot(dx,dz)/.14));dx/=n;dz/=n
@@ -42,5 +51,5 @@ export function navigation(){
    else if(valid(pos.x,pos.z+dz))pos.z+=dz
   }
  }
- return {block,round,valid,move}
+ return {block,round,valid,move,sight}
 }
