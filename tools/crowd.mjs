@@ -1,16 +1,18 @@
-// Local only. One real rendering client + 23 stationary sockets in its square.
-// The next visitor must see an empty square, not the other 24 participants.
+// One rendering client. Check automatic overflow to an isolated layer,
+// independently of the number of neighbours visible on this screen.
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
 import {homedir} from 'node:os'
 import {mkdirSync,readdirSync,writeFileSync} from 'node:fs'
-import {capacity,channel,channelV2} from '../src/together.js'
+import {capacity as legacySeats,channel} from '../src/together.js'
+import {seats,neighbours,tidePath} from '../src/tide.js'
 const root=homedir()+'/Library/VibeCoding/AgentTools/playwright/'
 function load(){try{return createRequire(import.meta.url)('playwright-core')}catch{return createRequire(root+readdirSync(root).filter(x=>!x.startsWith('.')).sort().pop()+'/node_modules/')('playwright-core')}}
 const repeat=process.argv[2]==='match',dawn=repeat||process.argv[2]==='sunrise'
 const base='http://127.0.0.1:5192/',url=repeat&&process.argv[3]==='before'?base+'.shots/optics/baseline/':base
-const dressed=process.argv[4]==='wear'
-const endpoint='ws://127.0.0.1:8787',ws=endpoint+(dressed?channelV2:channel),primary=endpoint+(url===base?channelV2:channel),out=repeat?'.shots/optics/'+process.argv[3]+'/crowd-fixed':'.shots/winter/'+(dawn?'crowd-sunrise':'crowd')
+const modern=url===base,dressed=modern&&process.argv[4]==='wear'
+const capacity=modern?seats:legacySeats,visible=modern?neighbours:capacity-1
+const endpoint='ws://127.0.0.1:8787',ws=endpoint+(modern?tidePath:channel),out=repeat?'.shots/optics/'+process.argv[3]+'/crowd-fixed':'.shots/winter/'+(dawn?'crowd-sunrise':'crowd')
 mkdirSync(out,{recursive:true})
 const browser=await load().chromium.launch({channel:'chrome',args:['--enable-gpu','--ignore-gpu-blocklist']})
 const report={chrome:browser.version(),url,ws,renderers:1,clock:dawn?'2027-01-01T07:45:00+09:00':'current',profiles:[]}
@@ -35,7 +37,7 @@ try{
   const result={name,width,height,mobileEmulated:mobile,issues:[],requests:[],sockets:0};report.profiles.push(result)
   page.on('console',m=>{if(['warning','error'].includes(m.type()))result.issues.push(m.text().slice(0,1000))})
   page.on('pageerror',e=>result.issues.push(e.message));page.on('request',r=>result.requests.push(r.url()))
-  page.on('websocket',s=>{if(s.url()!==(result.sockets?ws:primary))result.issues.push('unexpected socket');result.sockets++})
+  page.on('websocket',s=>{if(s.url()!==ws)result.issues.push('unexpected socket');result.sockets++})
   const snap=id=>page.screenshot({path:`${out}/${name}-${id}.jpg`,quality:95,scale:'css'})
   if(repeat)await page.addInitScript(t=>{window.abTime=t;Date.now=()=>window.abTime},Date.parse(report.clock))
   else if(dawn)await page.clock.setFixedTime(new Date(report.clock))
@@ -46,28 +48,31 @@ try{
   await page.keyboard.press('v');await frames(page,6);result.alone=await pose(page);await snap('alone')
   assert.equal(result.alone.lens,height>width?36:21)
   await page.keyboard.press('v');await frames(page,4)
-  result.welcome=await page.evaluate(async({ws,capacity,dressed})=>{
+  result.welcome=await page.evaluate(async({ws,capacity,dressed,modern})=>{
    const {square,p,view}=__homi,guests=window.testGuests=[]
    const enter=i=>new Promise((resolve,reject)=>{
     const client=new WebSocket(ws);guests.push(client)
-    client.onopen=()=>client.send(JSON.stringify(['hi',i%2,p.x,p.z,view.heading,...(dressed?[]:[''])]))
+    client.onopen=()=>client.send(JSON.stringify(['hi',i%2,p.x,p.z,view.heading,...(modern?[]:[''])]))
     client.onerror=()=>reject(Error('local WebSocket failed'));client.onclose=()=>reject(Error('closed before welcome'))
     client.onmessage=e=>{const [kind,who,peers,room]=JSON.parse(e.data);if(kind==='s'){if(dressed)client.send(JSON.stringify(['w',i===1?1352:1+(i*79)%1352]));resolve({id:who[0],room,seen:peers.length})}}
    })
    const rows=[]
-   for(let i=0;i<capacity;i++)rows.push(await enter(i))
+   for(let i=0;i<capacity-1;i+=(modern?12:1)){
+    rows.push(...await Promise.all(Array.from({length:Math.min(modern?12:1,capacity-1-i)},(_,j)=>enter(i+j))))
+   }
+   rows.push(await enter(capacity-1))
    const next=rows.pop()
-   return {room:square.room,distinct:new Set([square.own,...rows.map(r=>r.id),next.id]).size,
-    matched:rows.every((r,i)=>r.room===square.room&&r.seen===i+1&&/^\d{5}$/.test(r.id)),nextRoom:next.room,nextSeen:next.seen}
-  },{ws,capacity,dressed})
+   return {room:square.room,distinct:new Set([square.own,...rows.map(r=>r.id)]).size,
+    matched:rows.every((r,i)=>r.room===square.room&&r.seen===(modern?0:i+1)&&/^\d{5}$/.test(r.id)),nextRoom:next.room,nextSeen:next.seen}
+  },{ws,capacity,dressed,modern})
   if(dressed){
    await page.evaluate(()=>{__homi.view.home.wear(1);__homi.square.publish(1)})
-   await page.waitForFunction(n=>__homi.square.shared===1&&[...__homi.square.others.values()].filter(o=>o.actor.worn).length===n-1,capacity)
-   result.wearing=capacity
+   await page.waitForFunction(n=>__homi.square.shared===1&&[...__homi.square.others.values()].filter(o=>o.actor.worn).length===n,visible,{timeout:7000})
+   result.wearingOnScreen=visible+1
   }
   const welcome=result.welcome
-  assert(welcome.matched&&welcome.distinct===capacity+1&&welcome.room!==welcome.nextRoom&&welcome.nextSeen===0)
-  await page.waitForFunction(n=>__homi.square.others.size===n,capacity-1,{timeout:4000});await frames(page,18)
+  assert(welcome.matched&&welcome.distinct===capacity&&welcome.room!==welcome.nextRoom&&welcome.nextSeen===0)
+  await page.waitForFunction(n=>__homi.square.others.size===n,visible,{timeout:4000});await frames(page,18)
   result.group=await page.evaluate(()=>{
    const {square,p,camera,view,nav}=__homi,people=[p,...square.others.values()],eye=camera.position
    const arm=Math.hypot(p.x-eye.x,p.z-eye.z),c=Math.cos(p.yaw),s=Math.sin(p.yaw)
@@ -79,7 +84,7 @@ try{
    }
    return {count:people.length,home:view.home.root.visible,minSpacing:+min.toFixed(3),valid:people.every(o=>nav.valid(o.x,o.z)),hidden,occluded,online:document.querySelector('#online').textContent}
   })
-  const g=result.group;assert(g.count===capacity&&g.home&&g.minSpacing>=.96&&g.valid&&g.hidden>=1&&!g.occluded&&g.online.includes(capacity+'명'),JSON.stringify(g))
+  const g=result.group;assert(g.count===visible+1&&g.home&&g.minSpacing>=.96&&g.valid&&g.hidden>=1&&!g.occluded&&(modern?g.online===`주변 ${visible}명`:g.online.includes(capacity+'명')),JSON.stringify(g))
   result.names=await labels(page);await snap('group')
   await page.evaluate(()=>{for(const s of testGuests.slice(0,5))s.send(JSON.stringify(['g',1,0]))})
   await page.locator('#reply').waitFor({state:'visible',timeout:4000});await frames(page,18)
@@ -104,7 +109,7 @@ try{
     }
     const frames=h.frames-start,sorted=[...ms].sort((a,b)=>a-b)
     return {frames,batches,ornaments,deg:Math.round((h.p.yaw-yaw)*180/Math.PI),fps:+(frames*1000/(prev-t0)).toFixed(2),p95:+sorted[227].toFixed(2),max:+sorted.at(-1).toFixed(2),over50:ms.filter(x=>x>50).length,calls,triangles,people:h.square.others.size+1,quality:h.quality,intervals:ms.map(x=>+x.toFixed(2))}
-   });assert(result.turn.frames===240&&result.turn.deg===396&&result.turn.people===capacity)
+   });assert(result.turn.frames===240&&result.turn.deg===396&&result.turn.people===visible+1)
    assert(dressed?result.turn.ornaments>1&&result.turn.batches<=3:result.turn.ornaments===0)
   }
   // The clock shim also affects RAF: report timings only from native Chrome.
@@ -120,7 +125,7 @@ try{
    const sum=ms.reduce((a,b)=>a+b,0);ms.sort((a,b)=>a-b)
    return {frames:ms.length,deg:Math.round((h.p.yaw-start)*180/Math.PI),fps:+(ms.length*1000/sum).toFixed(2),p95:+ms[Math.ceil(.95*ms.length)-1].toFixed(2),max:+ms.at(-1).toFixed(2),over50:ms.filter(x=>x>50).length,calls,triangles,people:h.square.others.size+1}
   })
-   await page.keyboard.up('e');assert(result.turn.deg>=360&&result.turn.people===capacity)
+   await page.keyboard.up('e');assert(result.turn.deg>=360&&result.turn.people===visible+1)
   }
   await page.evaluate(()=>testGuests.forEach(s=>s.close()));await page.waitForFunction(()=>__homi.square.others.size===0,null,{timeout:5000})
   assert.equal(result.sockets,capacity+1);assert.deepEqual(result.issues,[]);assert(result.requests.every(r=>r===url||r.startsWith(url+'coast-')||r.startsWith(url+'coast.js?v=')))

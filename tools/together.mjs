@@ -30,7 +30,7 @@ async function open(profile,width,height,style){
   const bundle=u.href.startsWith(base.href)&&/^coast(?:[-.][a-zA-Z0-9_-]+)?\.js(?:\?v=[a-f0-9]+)?$/.test(u.href.slice(base.href.length))
   report.requests.push(entry?'entry':bundle?'coast':'unexpected')
  })
- p.on('websocket',w=>report.sockets.push(w.url()===expected+'/v2/coast'?2:w.url()===expected+'/v1/coast'?1:0))
+ p.on('websocket',w=>report.sockets.push(w.url()===expected+'/v3/coast'?3:0))
  if(sunrise)await p.clock.setFixedTime(new Date('2027-01-01T07:45:00+09:00'))
  const prior=report.sockets.length
  await p.goto(url);await p.waitForFunction(()=>window.__homi?.frames>=10||document.querySelector('main').textContent.includes('WebGL'))
@@ -123,7 +123,7 @@ try{
  }
  if(offline)assert.equal(report.sockets.length,0)
  else {
-  assert(report.sockets.length>=4&&report.sockets.every(s=>s===2))
+  assert(report.sockets.length>=4&&report.sockets.every(s=>s===3))
  }
  assert(!report.requests.includes('unexpected'));assert.deepEqual(report.issues,[]);report.passed=true
 }finally{await browser.close();writeFileSync(out+'/together.json',JSON.stringify(report,null,2))}

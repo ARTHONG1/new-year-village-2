@@ -31,20 +31,20 @@ export function unavailable(message){
 export function gifts({walker,view,square,renderer,scene,camera,low,transfer,pause,resume,getWide,setWide}){
  const {p,nav}=walker,canvas=renderer.domElement,sign=festival(scene,low),dialog=$('giftPanel'),studio=$('studio'),root=$('loom').attachShadow({mode:'open'})
  const initial=history.state,record=transfer?null:readWalk(initial?.walk,nav),id=record?.id||fresh()
- let wear=0,updating='',near=false,hand=false,wishing=0,ending=0,refresh,noticeTimer,choice,previous,wasShared=false
- let generation=0,editor,depth=0,timer,slow,attempt=0,environment,preset,restoreFocus,backAction
+ let wear=0,near=false,hand=false,wishing=0,ending=0,noticeTimer,choice,previous
+ let generation=0,editor,depth=0,timer,slow,attempt=0,environment,preset,restoreFocus
  function note(text){clearTimeout(noticeTimer);$('news').textContent=text;noticeTimer=setTimeout(()=>$('news').textContent='',4200)}
  function save(){
   if(!view.active)return
-  const v={schema:1,layout:1,id,at:Date.now(),x:p.x,z:p.z,yaw:angle(p.yaw),pitch:p.pitch,heading:view.heading,third:view.third,zoom:walker.zoom,moved:walker.moved,wide:getWide(),style:view.home.style,wear}
+  const v={schema:1,layout:1,id,at:Date.now(),x:p.x,z:p.z,yaw:angle(p.yaw),pitch:p.pitch,heading:view.heading,third:view.third,zoom:walker.zoom,moved:walker.moved,wide:getWide(),style:view.home.style,wear,attached:true}
   try{sessionStorage.setItem(prefix+id,JSON.stringify(v))}catch{}
  }
  function remember(state,push=false){
   try{history[push?'pushState':'replaceState']({walk:id,...state},'');return true}catch{return false}
  }
  function equip(n){
-  if(square.shared||square.pending)square.publish(0)
-  wear=n;view.home?.wear(n);$('minePouch').hidden=!n;updating='';save()
+  wear=n;view.home?.wear(n);$('minePouch').hidden=!n;save()
+  if(square.canShare)square.publish(n)
  }
  function join(style){
   if(view.active||dialog.open)return
@@ -54,7 +54,7 @@ export function gifts({walker,view,square,renderer,scene,camera,low,transfer,pau
  for(const b of document.querySelectorAll('[data-style]'))b.onclick=()=>join(Number(b.dataset.style))
  function closePanel(){
   if(!dialog.open)return
-  dialog.close();document.body.classList.remove('choosing');refresh=backAction=null
+  dialog.close();document.body.classList.remove('choosing')
   if(view.active&&!studio.open)walker.enable()
   if(previous?.isConnected)previous.focus({preventScroll:true})
  }
@@ -62,42 +62,25 @@ export function gifts({walker,view,square,renderer,scene,camera,low,transfer,pau
   if(!dialog.open){previous=document.activeElement;walker.disable();document.body.classList.add('choosing')}
   $('giftTitle').textContent=title;$('giftNote').textContent=copy;$('giftState').textContent='';$('actions').replaceChildren()
   $('cloth').hidden=!n;if(n)$('sample').textContent=swatch($('ornament'),n)
-  refresh=backAction=null
   if(!dialog.open)dialog.showModal()
   dialog.scrollTop=0;$('giftTitle').focus({preventScroll:true})
  }
  function button(key,label,run,accent=false){
   const b=document.createElement('button');b.type='button';b.id=key;b.textContent=label;b.classList.toggle('prime',accent);b.onclick=run;$('actions').append(b);return b
  }
- const cancel=()=>backAction?backAction():closePanel()
- dialog.oncancel=e=>{e.preventDefault();cancel()}
+ dialog.oncancel=e=>{e.preventDefault();closePanel()}
  // Don't let movement, gesture, or camera hotkeys leak out of a dialog.
  for(const modal of [dialog,studio])modal.addEventListener('keydown',e=>e.stopPropagation())
- function confirmWear(n,arrival=false){
-  panel(arrival?'호미곶에 가져온 복':'이 장식으로 바꿀까요?', '이 견본만 작은 허리 장식으로 달아요. 이름·편지·손그림은 가져오지 않아요. 처음엔 나만 보고, 입장 후 ‘내 복주머니’에서 공개할 수 있어요.',n)
-  button('carry','나만 보기로 달기',()=>{equip(n);closePanel();if(!arrival)leave()},true)
-  button('skipWear',arrival?'장착 안 함':'계속 쓰기',closePanel)
+ function confirmWear(n){
+  panel('복주머니를 달까요?', '달고 있는 동안 주변 사람에게 비단색과 대표 자수·실 색만 보여요. 이름·편지·손그림은 가져오지 않아요.',n)
+  button('carry','복주머니 달기',()=>{equip(n);closePanel()},true)
+  button('skipWear','그냥 걷기',closePanel)
  }
- function manage(){
-  panel('내 복주머니','같은 광장에 있는 분에게 비단색과 대표 자수·실 색만 보여요. 공방에 들어가거나 연결이 끊기면 공개가 끝나요.',wear)
-  const share=button('publish','다른 참가자에게 보여주기',()=>{
-   panel('이 광장에 보여줄까요?','현재 광장의 다른 참가자에게 이 장식만 보여요. 이름과 편지는 보내지 않아요. 다시 접속하면 나만 보기로 돌아와요.',wear)
-   button('agree','보여주기',()=>{const ok=square.publish(wear);manage();if(!ok)$('giftState').textContent='지금은 공개할 수 없어요. 나만 보고 있어요.'},true)
-   button('cancelPublic','취소',manage);backAction=manage
-  },true)
-  const hide=button('private','나만 보기',()=>{square.publish(0);refresh?.()},true)
-  button('detach','장착 해제',()=>{equip(0);closePanel();note('허리 장식을 풀었어요.')})
+ $('minePouch').onclick=()=>{
+  panel('내 복주머니','주변 사람에게 이 장식만 보여요. 편지와 이름은 보이지 않아요.',wear)
+  button('detach','복주머니 빼기',()=>{equip(0);closePanel();note('복주머니를 뺐어요.')},true)
   button('dismiss','계속 걷기',closePanel)
-  let last
-  refresh=()=>{
-   const state=visibility(),status=state+square.canShare;if(status===last)return;last=status
-   const active=!!square.shared||square.pending
-   hide.hidden=!active;share.hidden=active;share.disabled=!square.canShare||square.withdrawing
-   $('giftState').textContent=state+(!square.canShare?' · 연결된 광장에서 공개할 수 있어요.':'')
-  };refresh()
  }
- function visibility(){return square.withdrawing?'공개 해제 중':square.shared?'광장에 공개 중':square.pending?'공개 확인 중':'나만 보기'}
- $('minePouch').onclick=manage
  function step(s,push=true){
   const ref={id:s.id,slot:s.slot}
   const next=depth+(push?1:0)
@@ -127,15 +110,11 @@ export function gifts({walker,view,square,renderer,scene,camera,low,transfer,pau
   const count=depth;finish();if(count&&count<history.length)history.go(-count);else remember({})
  }
  function leaveMenu(){
-  if(!editor||editor.state().id==='home')return leave()
-  panel('걷던 곳으로 돌아갈까요?',root.getElementById('draftWarning').hidden?'초안은 이 탭의 공방에서 다시 열 수 있어요. 공개는 자동으로 다시 켜지지 않아요.':'이 환경에선 초안이 사라질 수 있어요. 계속 쓰거나 먼저 선물 링크를 복사해 주세요.')
-  button('keep','초안 남기고 걷기',leave,true);button('continueWriting','계속 쓰기',closePanel)
-  button('standalone','독립 제작으로 열기',()=>{
-   const same=new URL(independent).origin===location.origin
-   panel('같은 탭에서 이어 쓸까요?',same?'이 초안만 복사해요. 원본은 남아 있고, 주소에 편지는 넣지 않아요.':'주소가 달라 초안은 옮겨지지 않아요.')
-   if(same)button('copyDraft','이 초안 이어 쓰기',()=>{if(editor.offer())location.assign(independent);else $('giftState').textContent='초안을 옮길 수 없어요. 여기에서 계속 써 주세요.'},true)
-   button('newGift','새 편지로 열기',()=>location.assign(independent));button('stay','여기서 계속',closePanel)
-  })
+  // A saved draft is available from the shelf. Only interrupt if leaving
+  // really can lose work (for example, storage is blocked in an in-app tab).
+  if(!editor||root.getElementById('draftWarning')?.hidden)return leave()
+  panel('작성 중인 편지가 있어요','초안을 저장할 수 없어 나가면 사라질 수 있어요.')
+  button('continueWriting','계속 쓰기',closePanel,true);button('keep','그냥 나가기',leave)
  }
  function back(){if(editor?.back())return;if(depth>1)history.back();else leave()}
  studio.oncancel=e=>{e.preventDefault();back()}
@@ -152,7 +131,7 @@ export function gifts({walker,view,square,renderer,scene,camera,low,transfer,pau
    const {mount}=await import(kitURL+(attempt?'?retry='+attempt:''))
    if(token!==generation||!studio.open)return
    clearTimeout(slow);$('waiting').hidden=true;$('loom').hidden=false
-   editor=mount(studioThree,root,{renderer,initial:initial?.id==='loading'?null:initial,preset,step,back,leave:leaveMenu,wear:n=>{if(unpack(n))confirmWear(n)}})
+   editor=mount(studioThree,root,{renderer,initial:initial?.id==='loading'?null:initial,preset,step,back,leave:leaveMenu,wear:n=>{if(unpack(n)){equip(n);leave()}}})
    step(initial?.id==='preview'?initial:editor.state(),false)
   }catch{
    if(token!==generation)return
@@ -164,15 +143,11 @@ export function gifts({walker,view,square,renderer,scene,camera,low,transfer,pau
  function shop(){stop();closePanel();start()}
  $('shop').onclick=$('nearby').onclick=shop
  function chooseWish(){
-  panel('상생의 손에 소원 빌기','이 자리에서 나만 보는 짧은 연출이에요. 실제 하늘과 일출 시각은 바뀌지 않아요.')
+  panel('상생의 손에 소원 빌기','소원 하나를 골라 보세요. 다른 사람에게 전달되지 않아요.')
   for(const [k,label] of [[2,'건강 · 학'],[5,'행복 · 매화'],[10,'도전 · 금빛']])button('wish'+k,label,()=>{
-   panel(label,'선택한 소원은 다른 사람에게 전달되지 않아요.')
-   button('wishNow','이 소원 빌기',()=>{
     closePanel();if(!hand)return
     choice=k;wishing=k;ending=performance.now()+2700;sign.play(k,camera);$('skipWish').hidden=false
     if(matchMedia('(prefers-reduced-motion:reduce)').matches)wished()
-   },true)
-   button('chooseAgain','다시 고르기',chooseWish);button('quitWish','그만두기',closePanel);backAction=chooseWish
   })
   button('cancelWish','그만두기',closePanel)
  }
@@ -188,14 +163,15 @@ export function gifts({walker,view,square,renderer,scene,camera,low,transfer,pau
   depth=e.state.depth
   if(editor)editor.restore(e.state.editor);else start(0,e.state.editor)
  })
- if(transfer>0)confirmWear(transfer,true)
+ if(transfer>0)confirmWear(transfer)
  else if(transfer<0){
   panel('장식을 확인하지 못했어요.','그냥 걷거나 원래 선물에서 다시 시도하세요.')
   button('ignore',transfer===-2?'깨끗한 주소로 열기':'그냥 걷기',transfer===-2?()=>location.replace(location.pathname):closePanel,true)
  }else if(record){
   if(record.valid)Object.assign(p,{x:record.x,z:record.z,yaw:record.yaw,pitch:record.pitch})
   else note('원래 자리가 막혀 안전한 입장점으로 돌아왔어요.')
-  wear=record.wear;join(record.style);view.restore(record);walker.restore(record);setWide(record.wide)
+  // A pre-upgrade saved accessory may have been private. Never publish it.
+  wear=record.attached===true?record.wear:0;join(record.style);view.restore(record);walker.restore(record);setWide(record.wide)
   if(initial.editor&&Number.isInteger(initial.depth)&&initial.depth>0&&initial.depth<history.length){depth=initial.depth;start(0,initial.editor)}
  }
  return (dt,t,now)=>{
@@ -207,11 +183,9 @@ export function gifts({walker,view,square,renderer,scene,camera,low,transfer,pau
   hand=(distance>=6&&distance<(hand?10.5:10)||Math.hypot(x-78.8,z-1.8)<(hand?3.5:3))&&nav.valid(x,z)
   if(wishing&&!hand)stop();else if(wishing&&now>=ending)wished()
   $('wish').hidden=!hand||!!wishing
-  sign.tick(camera,dt,t);refresh?.()
-  if(wear){
-   const state=visibility();if(state!==updating){$('scope').textContent=state;updating=state}
-   if(wasShared&&!square.shared&&!square.ready)note('연결이 끊겨 복주머니를 나만 보기로 바꿨어요.')
-   wasShared=!!square.shared
-  }
+  sign.tick(camera,dt,t)
+  // Explicit attachment lasts until removed in this walk. A reconnect or
+  // return from the workshop has a new socket lease; only send the swatch ID.
+  if(wear&&square.canShare&&square.shared!==wear&&!square.pending)square.publish(wear)
  }
 }

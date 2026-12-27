@@ -1,6 +1,7 @@
 import * as T from 'three'
+import {sample,stride,neighbours,fuse,tidePath,maxPace,maxPoints,burst} from './tide.js'
 import {actor} from './avatar.js'
-import {channel,channelV2,greetings,number,angle,distance,reach,capacity,maxSockets,
+import {greetings,number,angle,distance,reach,
  displayNumber,wearId,wearLease,wearRenew,wearInterval} from './together.js'
 
 function server(){
@@ -47,18 +48,19 @@ function badge(name){
 export function social(scene,walker,view,low){
  const p=walker.p,others=new Map(),online=get('online'),name=get('name'),me=badge(),reply=get('reply'),wave=get('wave'),bow=get('bow')
  const endpoint=server(),valid=(x,z)=>Number.isFinite(x)&&Number.isFinite(z)&&walker.nav.valid(x,z)
- let socket,style,room,ready=false,last,opened,pong,next=0,wait=900,own,invitation,expiration=0,allowed=0
- let version=2,capable=false,away=false,workshop=false,workshopUntil=Infinity
- // Consent and acknowledgements belong only to this live connection. A single
+ let total=1,socket,style,room,ready=false,last,opened,pong,next=0,wait=900,own,invitation,expiration=0,allowed=0
+ let pace=0,credits=burst,refill=0,pauseUntil=0,capable=false,away=false,workshop=false,workshopUntil=Infinity
+ // Lease and acknowledgements belong only to this live connection. A single
  // in-flight nonzero request, with a priority zero as an ordering barrier.
  let wanted=0,shared=0,waiting=null,ackBy=Infinity,renewAt=0,sendAfter=0,leaseUntil=Infinity
+ const ackTimeout=()=>Math.max(2000,Math.min(8000,pace))
  let deadline=Infinity,timer
  const foreground=()=>!away&&!document.hidden&&navigator.onLine
- const connected=()=>ready&&socket?.readyState===1&&version===2&&capable
+ const connected=()=>ready&&socket?.readyState===1&&capable
  const canShare=()=>connected()&&foreground()&&!crafting()
  function status(){
   online.className=ready?'live':''
-  online.textContent=ready?`${room}광장 · ${others.size+1}명`:!endpoint?'혼자 걷기':socket?'연결 중':'혼자 걷기 · 재연결 중'
+  online.textContent=ready?(others.size?`주변 ${others.size}명`:'호미곶'):!endpoint||clock()<pauseUntil?'혼자 걷기':socket?'연결 중':'혼자 걷기 · 재연결 중'
   name.textContent=own||'·····'
  }
  function dress(o,id,until=0){
@@ -76,7 +78,7 @@ export function social(scene,walker,view,low){
   return Array.isArray(v)&&v.length===5&&displayNumber(v[0])&&(v[1]===0||v[1]===1)&&valid(v[2],v[3])&&heading(v[4])
  }
  function add([id,style,x,z,yaw]){
-  if(id===own||others.has(id)||others.size>=capacity-1)return
+  if(id===own||others.has(id)||others.size>=neighbours)return
   others.set(id,{id,style,x,z,yaw,to:{x,z,yaw},actor:actor(scene,style,1),badge:badge(id),visible:true,worn:0,until:0})
  }
  function send(packet){
@@ -86,15 +88,15 @@ export function social(scene,walker,view,low){
   disconnected();return false
  }
  function disconnected(failed=false){
-  // Downgrade only a failed handshake. Never replay consent, an old number
-  // or a returned v1 token on either path.
-  version=failed&&!ready&&version===2?1:2
+  // Keep cached v1/v2 clients on the legacy server, but never send an
+  // overloaded v3 crowd back to that single allocator.
+  total=1;pace=0;credits=burst;refill=0
   const ws=socket;socket=null;ready=capable=false;room=undefined
   clearTimeout(timer);deadline=ackBy=leaseUntil=Infinity;waiting=null
   wanted=shared=renewAt=sendAfter=expiration=0;invitation=undefined;reply.hidden=true
-  if(ws){ws.onopen=ws.onclose=ws.onerror=ws.onmessage=null;ws.close()}
+  if(ws){ws.onopen=ws.onclose=ws.onerror=ws.onmessage=null;ws.close(1000)}
   for(const id of others.keys())remove(id)
-  next=clock()+wait*(1+.28*Math.random());wait=Math.min(wait*1.9,25000)
+  next=clock()+wait*(1+.28*Math.random());wait=Math.min(wait*1.9,failed?120000:25000)
   own??=number();status()
  }
  // One nearest-deadline alarm, independent of visibility culling, the render
@@ -115,8 +117,9 @@ export function social(scene,walker,view,low){
    leaseUntil=Infinity
    if(waiting>0)sendAfter=Infinity
   }
-  waiting=id;ackBy=now+2000
+  waiting=id;ackBy=now+(id?ackTimeout():2000)
   if(!send(['w',id]))return false
+  last.ping=now
   expire(now);return true
  }
  function flush(now){
@@ -134,6 +137,7 @@ export function social(scene,walker,view,low){
  }
  function acknowledge(id,now){
   if(id!==waiting||now>=ackBy)return
+  pong=now
   waiting=null;ackBy=Infinity
   // Space changes from the ACK, not the outbound timestamp: variable RTT
   // must not squeeze two positive updates into one server-side interval.
@@ -141,10 +145,19 @@ export function social(scene,walker,view,low){
   if(id&&wanted===id){shared=id;leaseUntil=renewAt-wearRenew+wearLease}
   expire(now);flush(now)
  }
+ function target(o,x,z,yaw,now){
+  const span=Math.hypot(x-o.x,z-o.z)
+  // Never slide a sparse update through a building or sprint an avatar
+  // across the screen. A distant discontinuity gets a fresh pose.
+  if(span>6||span>1&&walker.nav.sight(o.x,o.z,x-o.x,z-o.z)<1){o.x=x;o.z=z;o.glide=0}
+  else o.glide=Math.min(stride,Math.max(160,now-(o.received??now)))
+  o.received=now
+  o.to={x,z,yaw}
+ }
  function connect(){
-  if(!endpoint||socket||style==null||!foreground()||crafting())return
+  if(!endpoint||socket||style==null||!foreground()||crafting()||clock()<pauseUntil)return
   opened=clock()
-  try{socket=new WebSocket(endpoint+(version===2?channelV2:channel))}catch{disconnected(true);return}
+  try{socket=new WebSocket(endpoint+tidePath)}catch{disconnected(true);return}
   const ws=socket;let join
   status()
   ws.onopen=()=>{
@@ -152,9 +165,14 @@ export function social(scene,walker,view,low){
    const {x,z}=p,yaw=view.heading
    if(!foreground()||crafting()||!valid(x,z)||!heading(yaw))return disconnected()
    join={x,z}
-   send(version===2?['hi',style,x,z,yaw]:['hi',style,x,z,yaw,''])
+   send(['hi',style,x,z,yaw])
   }
-  ws.onclose=ws.onerror=()=>{if(ws===socket)disconnected(true)}
+  ws.onerror=()=>{if(ws===socket)disconnected(true)}
+  ws.onclose=e=>{
+   if(ws!==socket)return
+   if(e?.code===4012)pauseUntil=clock()+1000*(Math.min(86400,Math.max(1,Number(e.reason)||60))+Math.random()*45)
+   disconnected(true)
+  }
   ws.onmessage=({data})=>{
    if(ws!==socket)return
    if(!foreground())return leave()
@@ -166,27 +184,52 @@ export function social(scene,walker,view,low){
    if(now>=deadline)expire(now)
    if(ws!==socket)return
    if(kind==='s'){
-    if(ready||!join||n!==(version===2?4:5)||!validView(a)||a[1]!==style||
-       !Array.isArray(b)||b.length>=capacity||!b.every(validView)||new Set([a[0],...b.map(v=>v[0])]).size!==b.length+1||
-       !Number.isInteger(c)||c<1||c>Math.ceil(maxSockets/capacity))return disconnected(true)
+    if(ready||!join||n!==4||!validView(a)||a[1]!==style||
+       !Array.isArray(b)||b.length>neighbours||!b.every(validView)||new Set([a[0],...b.map(v=>v[0])]).size!==b.length+1||
+       !Number.isSafeInteger(c)||c<1)return disconnected(true)
     ready=true;own=a[0];room=c;wait=900;pong=now
     // Apply a server-assigned side step once, preserving movement during RTT.
     const dx=p.x-join.x,dz=p.z-join.z
     p.x=a[2];p.z=a[3];walker.nav.move(p,dx,dz)
-    last={x:a[2],z:a[3],yaw:a[4],at:now,ping:now}
+    last={x:a[2],z:a[3],px:a[2],pz:a[3],yaw:a[4],changed:now,at:now-stride,ping:now,trail:[],sent:now}
     b.forEach(add);status()
    }else if(!ready)return
-   else if(kind==='cap'&&version===2&&n===2){
+   else if(kind==='pace'&&n===2&&Number.isInteger(a)&&a>=0&&a<=maxPace){pace=a;refill=now}
+   else if(kind==='n'&&n===2&&Number.isInteger(a)&&a>=1&&a<=fuse){total=a;status()}
+   else if(kind==='batch'){
+    // At most one pose and one ornament per neighbour. Validate the entire
+    // batch before applying any part; never treat an ornament as a pose.
+    if(n!==2||!Array.isArray(a)||a.length<2||a.length>neighbours*2||
+       !a.every(v=>Array.isArray(v)&&displayNumber(v[1])&&(
+        v.length===5&&v[0]==='m'&&valid(v[2],v[3])&&heading(v[4])||
+        v.length===3&&v[0]==='w'&&wearId(v[2])))||
+       new Set(a.map(v=>v[0]+v[1])).size!==a.length)return disconnected()
+    for(const [kind,id,x,z,yaw] of a){
+     const o=others.get(id);if(!o)continue
+     if(kind==='m')target(o,x,z,yaw,now)
+     else if(connected())dress(o,x,x?now+wearLease:0)
+    }
+    if(now+wearLease<deadline&&a.some(v=>v[0]==='w'&&v[2]))expire(now)
+   }
+   else if(kind==='r'){
+    if(n!==3||!Array.isArray(a)||a.length>neighbours||!a.every(validView)||
+       new Set([own,...a.map(v=>v[0])]).size!==a.length+1||!Number.isInteger(b)||b<=a.length||b>fuse)return disconnected()
+    const keep=new Set(a.map(v=>v[0]))
+    for(const [id,o] of others)if(!keep.has(id))remove(id);else dress(o,0)
+    for(const v of a){add(v);others.get(v[0]).to={x:v[2],z:v[3],yaw:v[4]}}
+    total=b;status()
+   }
+   else if(kind==='cap'&&n===2){
     if(a===1)capable=true
     else if(capable)disconnected()
    }else if(kind==='wa'&&connected()&&n===2&&wearId(a))acknowledge(a,now)
    else if(kind==='p'&&n===1)pong=now
-   else if(kind==='c'&&n===3&&valid(a,b)){p.x=a;p.z=b;last.x=a;last.z=b}
+   else if(kind==='c'&&n===3&&valid(a,b)){p.x=a;p.z=b;last.x=a;last.z=b;last.trail.length=0;last.sent=now;pong=now}
    else if(kind==='+'&&n===2&&validView(a)){add(a);status()}
    else if(kind==='-'&&n===2&&others.has(a)){remove(a);status()}
    else if(others.has(a)){
     const o=others.get(a)
-    if(kind==='m'&&n===5&&heading(packet[4])&&valid(b,c))o.to={x:b,z:c,yaw:packet[4]}
+    if(kind==='m'&&n===5&&heading(packet[4])&&valid(b,c))target(o,b,c,packet[4],now)
     else if(kind==='g'&&n===3&&[0,1,2].includes(b)&&!crafting()){
      o.actor.say(b,now/1000);o.badge.show(b,now)
      if(b!==2){
@@ -204,7 +247,8 @@ export function social(scene,walker,view,low){
  function act(kind,target=0){
   const now=clock();if(style==null||modal()||now<allowed||kind===2&&(reply.hidden||now>=expiration))return
   allowed=now+2050;view.home.say(kind,now/1000);me.show(kind,now)
-  if(ready)send(['g',kind,target]);if(kind===2)reply.hidden=true
+  if(ready){walk(now,true);if(ready)send(['g',kind,target])}
+  if(kind===2)reply.hidden=true
  }
  wave.onclick=()=>act(0);bow.onclick=()=>act(1);reply.onclick=()=>act(2,invitation)
  addEventListener('keydown',e=>{
@@ -236,6 +280,7 @@ export function social(scene,walker,view,low){
   if(paused!==workshop){
    workshop=paused;workshopUntil=paused?now+30000:Infinity
    if(paused){
+    if(ready)walk(now,true)
     reply.hidden=true;expiration=0
     if(socket&&!ready)return disconnected()
     if(wanted)publish(0)
@@ -245,21 +290,52 @@ export function social(scene,walker,view,low){
   if(!paused){
    if(!socket&&now>=next)connect()
    if(socket&&now-(ready?pong:opened)>(ready?33000:9200))return disconnected(true)
+   if(ready&&pace&&!waiting&&!paused&&wanted&&now>=renewAt&&last.trail.length)walk(now,true)
    flush(now)
   }
-  if(ready&&now-last.ping>14000){last.ping=now;send(['p'])}
+  if(ready&&now-last.ping>=(pace?25000:14000)){last.ping=now;send(['p'])}
+ }
+ // The first few changes are sent immediately. At high attendance a
+ // replenishing budget batches intermediate chords while still allowing
+ // touch/keyboard input, camera, lighting and the local walk at frame rate.
+ function walk(now,force){
+  const {x,z}=p,yaw=view.heading,trail=last.trail
+  if(!heading(yaw))return
+  const changed=sample(last,now,x,z,yaw)
+  if(changed||force&&(distance(p,last)>.004||Math.abs(angle(yaw-last.yaw))>.016)){
+   if(!valid(x,z))return
+   // Keep precision next to walls. Round only if still on valid ground.
+   let u=+x.toFixed(4),v=+z.toFixed(4)
+   if(!valid(u,v)){u=x;v=z}
+   trail.push(u,v);Object.assign(last,{at:now,x:u,z:v,yaw})
+  }
+  if(!trail.length)return
+  if(ready&&socket.bufferedAmount>8192){if(trail.length>=maxPoints*2)disconnected(true);return}
+  if(pace){
+   credits=Math.min(burst,credits+(now-refill)/pace);refill=now
+   if(!force&&trail.length<maxPoints*2&&credits<1&&now-last.sent<maxPace)return
+   credits=Math.max(0,credits-1)
+  }
+  if(!pace&&trail.length===2)send(['m',trail[0],trail[1],+last.yaw.toFixed(4)])
+  else{
+   // Ride the same message as the walk when the accessory needs renewal.
+   // Never renew early on a burst: a long pacing interval isn't a reason
+   // to keep pushing an unchanged ornament to every neighbour.
+   // When steady transmissions are 14.5–19s apart, carry the lease on
+   // that step instead of sending a second frame a few seconds later.
+   const lead=pace>=14000&&credits<1?wearRenew-pace+500:500
+   const renew=shared&&shared===wanted&&waiting===null&&now>=sendAfter&&now>=renewAt-lead?shared:0
+   if(renew){renewAt=now+wearRenew;waiting=renew;ackBy=now+ackTimeout();expire(now)}
+   last.ping=now;send(['t',trail,+last.yaw.toFixed(4),renew])
+  }
+  last.sent=now;trail.length=0
  }
  const clip=new T.Matrix4(),frustum=new T.Frustum(),bounds=new T.Sphere(new T.Vector3(),1.08)
  function tick(camera,sun,dt,now,quality=1){
   if(style==null)return
   maintain(now)
   if(workshop)return
-  if(ready&&now-last.at>=(others.size>=12?200:127)){
-   const {x,z}=p,yaw=view.heading
-   if((distance(p,last)>.004||Math.abs(angle(yaw-last.yaw))>.016)&&heading(yaw)&&valid(x,z)){
-    send(['m',x,z,yaw]);Object.assign(last,{at:now,x,z,yaw})
-   }
-  }
+  if(ready)walk(now,false)
   const busy=now<allowed
   if(busy!==wave.disabled)wave.disabled=bow.disabled=reply.disabled=busy
   if(!reply.hidden&&(now>=expiration||!others.has(invitation)||distance(others.get(invitation),p)>reach))reply.hidden=true
@@ -272,7 +348,8 @@ export function social(scene,walker,view,low){
   let budget=Math.max(1,Math.round((low?3:others.size>10?4:6)*quality))
   const ordered=[...others.values()].sort((a,b)=>distance(a,p)-distance(b,p))
   for(const o of ordered){
-   const dx=o.to.x-o.x,dz=o.to.z-o.z,k=1-Math.exp(-15*dt),step=k*Math.hypot(dx,dz)
+   const dx=o.to.x-o.x,dz=o.to.z-o.z,k=o.glide>0?Math.min(1,dt*1000/o.glide):1-Math.exp(-15*dt),step=k*Math.hypot(dx,dz)
+   if(o.glide>0)o.glide-=dt*1000
    o.x+=dx*k;o.z+=dz*k;o.yaw+=k*angle(o.to.yaw-o.yaw)
    // Don't let a walker in a closer row fill the camera or hide your own
    // character. The scenery switch clears all people locally, never the room.
@@ -291,7 +368,7 @@ export function social(scene,walker,view,low){
    o.badge.draw(camera,o,now,show&&d<19&&o.visible,placed)
   }
  }
- return {enter,tick,others,maintain,publish,get own(){return own},get ready(){return ready},get room(){return room},
+ return {enter,tick,others,maintain,publish,get own(){return own},get ready(){return ready},get room(){return room},get population(){return total},get pace(){return pace},
   get canShare(){return canShare()},get shared(){return shared},get pending(){return wanted!==0&&(!shared||waiting!==null)},
   get withdrawing(){return waiting===0}}
 }

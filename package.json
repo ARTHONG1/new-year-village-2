@@ -5,7 +5,8 @@
   "scripts": {
     "build": "node tools/build.mjs",
     "bake": "\"$HOME/Library/VibeCoding/AgentTools/procedural-3d/.venv/bin/python\" tools/bake.py",
-    "test": "node --test tools/test.mjs tools/room.test.mjs tools/avatar.test.mjs tools/wearable.test.mjs tools/quality.test.mjs && node tools/geometry.mjs && node tools/layout.mjs",
+    "test": "node --test tools/test.mjs tools/room.test.mjs tools/near.test.mjs tools/batch.test.mjs tools/gate.test.mjs tools/avatar.test.mjs tools/wearable.test.mjs tools/quality.test.mjs && node tools/geometry.mjs && node tools/layout.mjs",
+    "test:surge": "node tools/surge.mjs",
     "test:workshop": "node tools/loom.mjs",
     "review": "npm run build && node tools/review.mjs",
     "dev": "python3 -m http.server 5192 --bind 127.0.0.1",
@@ -13,6 +14,7 @@
   },
   "devDependencies": {
     "esbuild": "0.28.2",
-    "three": "0.188.0"
+    "three": "0.188.0",
+    "ws": "8.21.0"
   }
 }

@@ -7,8 +7,9 @@ for(const b of layout.blocks)nav.block(...b)
 for(const c of layout.rounds)nav.round(...c)
 const valid=(x,z)=>Number.isFinite(x)&&Number.isFinite(z)&&nav.valid(x,z)
 const pose=(x,z,yaw)=>Number.isFinite(yaw)&&Math.abs(yaw)<=3.142&&valid(x,z)
-const view=p=>[p.name,p.style,p.x,p.z,p.yaw]
-const emit=(ws,data)=>{try{ws.send(JSON.stringify(data))}catch{ /* closed in flight */ }}
+export const view=p=>[p.name,p.style,p.x,p.z,p.yaw]
+export {pose,nav}
+export const emit=(ws,data)=>{try{ws.send(JSON.stringify(data))}catch{ /* closed in flight */ }}
 function spread(p,others){
  if(!others.some(o=>distance(p,o)<.96))return
  // A line looking east, then staggered rows behind it. No move across a wall.
@@ -24,7 +25,8 @@ function spread(p,others){
 // Socket attachments, not a user database. The table survives hibernation via
 // the attached state; recently disconnected seats are best effort, RAM only.
 export class Square {
- constructor(sockets=[],now){
+ constructor(sockets=[],now,limit=maxSockets){
+  this.limit=limit;this.maxFrame=180
   this.live=new Map();this.recent=new Map()
   this.nextExpiry=Infinity;this.cooldown=new WeakMap()
   for(const ws of sockets){
@@ -56,9 +58,9 @@ export class Square {
  }
  accept(ws,now,version=1){
   if(version!==1&&version!==2)return this.drop(ws,now)
-  if(this.live.size>=maxSockets){
+  if(this.live.size>=this.limit){
    this.sweep(now)
-   if(this.live.size>=maxSockets)return this.drop(ws,now,1013)
+   if(this.live.size>=this.limit)return this.drop(ws,now,1013)
   }
   const p={version,seen:now,tick:now,credit:16}
   if(version===2){p.worn=0;p.until=0}
@@ -105,7 +107,8 @@ export class Square {
    this.nextExpiry=Math.min(this.nextExpiry,now+wearLease)
   }else if(!p.worn)return
   p.worn=id;p.until=id?now+wearLease:0
-  for(const [to,o] of this.peers(p))if(o.version===2)emit(to,['w',p.name,id])
+  const text=JSON.stringify(['w',p.name,id])
+  for(const [to,o] of this.peers(p))if(o.version===2)try{to.send(text)}catch{}
  }
  join(ws,p,packet,now){
   const [,style,x,z,yaw,token]=packet,legacy=p.version===1
@@ -147,7 +150,7 @@ export class Square {
   if(!p)return
   if(p.name&&now-p.seen>42000)return this.drop(ws,now,4001)
   p.credit=Math.min(16,p.credit+Math.max(0,now-p.tick)*.012)-1;p.tick=now
-  if(p.credit<0||typeof text!=='string'||text.length>180)return this.drop(ws,now)
+  if(p.credit<0||typeof text!=='string'||text.length>this.maxFrame)return this.drop(ws,now)
   let packet
   try{packet=JSON.parse(text)}catch{return this.drop(ws,now)}
   if(!Array.isArray(packet))return this.drop(ws,now)
@@ -170,6 +173,8 @@ export class Square {
     Object.assign(p,{x:a,z:b,yaw:angle(c),step:budget-d,last:now})
     for(const [to] of this.peers(p))emit(to,['m',p.name,a,b,p.yaw])
    }
+  }else if(kind==='t'&&this.trail){
+   this.trail(ws,p,packet,now)
   }else if(kind==='g'&&packet.length===3&&[0,1,2].includes(a)&&(a===2?displayNumber(b)&&b!==p.name:b===0)){
    if(now-p.said>=1800){
     const near=this.peers(p).filter(([,o])=>distance(p,o)<=reach&&nav.sight(p.x,p.z,o.x-p.x,o.z-p.z)===1)

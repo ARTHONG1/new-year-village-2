@@ -257,7 +257,7 @@ test('client and Square round trip: late snapshot, consent, renewal, revoke and 
 
 test('client sends no wear without capability and consent; ACK, renewal and revoke are ordered',t=>{
  const c=client(t),{s,sockets}=c,ws=sockets[0]
- assert.equal(ws.url,'ws://127.0.0.1:8787/v2/coast');ws.open()
+ assert.equal(ws.url,'ws://127.0.0.1:8787/v3/coast');ws.open()
  assert.deepEqual(ws.packets,[['hi',0,start.x,start.z,start.yaw]])
  ws.message(['cap',1]);ws.message(['s',self,[],1]);assert(s.ready);assert(!s.canShare);assert(!s.publish(354))
  ws.message(['cap',1,'private']);assert(!s.canShare);ws.message(['cap',1]);assert(s.canShare)
@@ -354,19 +354,50 @@ test('hidden, offline and page exit clear consent and never create duplicate con
  }
 })
 
-test('v1 fallback hello is always empty, including after a v1 session; correction keeps RTT displacement once',t=>{
- const c=client(t),{s,sockets,walker}=c
- for(let i=0;i<2;i++){
-  const ws=sockets.at(-1);assert(ws.url.endsWith(channelV2));ws.onerror();c.at(3000+i*6000)
-  const legacy=sockets.at(-1);assert(legacy.url.endsWith(channel));legacy.open()
-  assert.deepEqual(legacy.packets,[['hi',0,start.x,start.z,start.yaw,'']])
-  walker.p.x-=.2;legacy.message(['s',[12345,0,78,-20,.5],[],1,'unused'])
-  assert(Math.abs(walker.p.x-77.8)<1e-6);legacy.message(['c',start.x,start.z]);assert.equal(walker.p.x,start.x)
-  legacy.message(['cap',1]);assert(s.ready);assert(!s.canShare);assert(!s.publish(354));assert.equal(legacy.packets.length,1)
-  legacy.onclose();c.at(6000+i*6000)
+test('v3 retry never overloads the legacy allocator; preserve RTT displacement and respect a budget pause',t=>{
+ const c=client(t),{s,sockets,walker}=c,first=sockets[0]
+ first.onerror();c.at(3000)
+ const next=sockets.at(-1);assert.notEqual(first,next);assert(next.url.endsWith('/v3/coast'));next.open()
+ assert.deepEqual(next.packets,[['hi',0,start.x,start.z,start.yaw]])
+ walker.p.x-=.2;next.message(['s',[12345,0,78,-20,.5],[],321])
+ assert(Math.abs(walker.p.x-77.8)<1e-6);next.message(['c',start.x,start.z]);assert.equal(walker.p.x,start.x)
+ assert.equal(s.room,321);next.onclose({code:4012,reason:'7200'});c.at(900000);c.events.online();assert.equal(sockets.length,2)
+ c.at(7300000);assert.equal(sockets.length,3);assert(sockets.at(-1).url.endsWith('/v3/coast'))
+})
+test('busy street: idle only on heartbeat, active movement coalesces, wave flushes remaining steps',t=>{
+ const c=client(t),{s,walker}=c,ws=c.welcome()
+ ws.message(['pace',10000]);ws.message(['pace',999999]);assert.equal(s.pace,10000)
+ for(let i=0;i<1300;i++){
+  walker.p.x=start.x-.01*(i%140<70?i%140:140-i%140);c.tick(i*16)
+  if(i%600===0)ws.message(['p'])
  }
+ const moved=ws.packets.filter(([k])=>k==='t');assert(moved.length>=12&&moved.length<=15);assert(moved.some(([,path])=>path.length>2))
+ c.ui.wave.onclick();assert.equal(ws.packets.at(-1)[0],'g');assert.equal(ws.packets.at(-2)[0],'t')
+ ws.message(['p']);c.at(45850);assert.equal(ws.packets.at(-1)[0],'p');assert(s.ready)
+})
+test('busy walkers share a renewal only when due, not on every burst credit',t=>{
+ const c=client(t),{s,walker}=c,ws=c.welcome()
+ ws.message(['pace',19000]);s.publish(32);ws.message(['wa',32])
+ for(let i=1;i<=1100;i++){
+  walker.p.x=start.x-(i%100)*.004;c.tick(i*16)
+  if(i%400===0)ws.message(['p'])
+ }
+ const paths=()=>ws.packets.filter(([k])=>k==='t')
+ assert.equal(paths().length,12);assert(!paths().some(p=>p[3]))
+ c.tick(20002);assert.equal(paths().at(-1)[3],32)
+ c.alarm(23000);assert(s.ready);ws.message(['wa',32]);assert.equal(s.shared,32)
+ s.publish(0);c.alarm(25010);assert(!s.ready) // removal still fails closed in 2 s
 })
 for(const url of ['file:///review.html','http://localhost:5192/?solo','https://unrelated.example/'])test('no socket on '+new URL(url).protocol+' private entry',t=>{
  const {s,sockets,events,at}=client(t,url);events.online();at(30000)
  assert.equal(sockets.length,0);assert(!s.ready);assert(!s.canShare);assert(!s.publish(1));assert(!s.shared)
+})
+
+test('mixed updates change a pose and a single outfit, never duplicate or prolong withdrawn wear',t=>{
+ const c=client(t),ws=c.welcome([peer]),{s}=c,id=peer[0],o=s.others.get(id)
+ ws.message(['batch',[['w',id,1352],['m',id,77,-21,0]]]);assert.equal(o.actor.worn,1352);assert.equal(o.to.z,-21)
+ c.alarm(45001);assert.equal(o.worn,0)
+ ws.message(['batch',[['w',id,42],['m',id,77,-20,1]]]);assert.equal(o.worn,42)
+ ws.message(['batch',[['m',id,77,-19,0],['w',id,0]]]);assert.equal(o.worn,0);assert(s.ready)
+ ws.message(['batch',[['w',id,12],['w',id,1]]]);assert(!s.ready);assert.equal(o.worn,0)
 })

@@ -27,16 +27,33 @@ export function inside(x,z,points){
 }
 const land=[[-210,-100],[61,-100],[87,-93],[101,-85],[106,-78],...edge,[-210,151]]
 export function navigation(){
- const boxes=[],circles=[[0,0,5.55]]
- const block=(x,z,w,d)=>boxes.push([x,z,w*.5+.32,d*.5+.32])
- const round=(x,z,r)=>circles.push([x,z,r+.3])
+ // Static collision broad phase, shared by the browser and authoritative
+ // server. Insert into every cell the expanded obstacle touches. Keep the
+ // precise inequalities below, including the circular plinth at the origin.
+ const cells=new Map(),bin=x=>Math.floor(x/8),key=(i,j)=>i*4096+j
+ function insert(x,z,u,v,circle){
+  const shape={x,z,u,v,circle}
+  for(let i=bin(x-u);i<=bin(x+u);i++)for(let j=bin(z-v);j<=bin(z+v);j++){
+   const k=key(i,j)
+   if(!cells.has(k))cells.set(k,[])
+   cells.get(k).push(shape)
+  }
+ }
+ insert(0,0,5.55,5.55,true)
+ const block=(x,z,w,d)=>insert(x,z,w*.5+.32,d*.5+.32,false)
+ const round=(x,z,r)=>insert(x,z,r+.3,r+.3,true)
  function valid(x,z){
   if(!inside(x,z,land)&&!piers.some(p=>distance(x,z,p)<1.48)&&!decks.some(([a,b,r])=>Math.hypot(x-a,z-b)<r-.38))return false
   return clear(x,z)
  }
  // Camera rays can pass over the sea but never behind a building or tree.
  function clear(x,z){
-  return !boxes.some(([a,b,u,v])=>Math.abs(x-a)<u&&Math.abs(z-b)<v)&&!circles.some(([a,b,r])=>(x-a)**2+(z-b)**2<r*r)
+  const group=cells.get(key(bin(x),bin(z)))
+  if(group)for(const o of group){
+   const dx=x-o.x,dz=z-o.z
+   if(o.circle?dx*dx+dz*dz<o.u*o.u:Math.abs(dx)<o.u&&Math.abs(dz)<o.v)return false
+  }
+  return true
  }
  function sight(x,z,dx,dz){
   const n=Math.max(1,Math.ceil(Math.hypot(dx,dz)/.18))
