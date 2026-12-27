@@ -1,49 +1,200 @@
 import * as T from 'three'
 
+function randomStream(seed) {
+  return () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296)
+}
+
+function tile(data, w, h, low) {
+  const map = new T.DataTexture(new Uint8Array(data.buffer), w, h)
+  map.wrapS = map.wrapT = T.RepeatWrapping
+  map.magFilter = T.LinearFilter
+  map.minFilter = T.LinearMipmapLinearFilter
+  map.generateMipmaps = true
+  map.anisotropy = low ? 1 : 4
+  map.needsUpdate = true
+  return map
+}
+
+// Periodic salt bloom, vertical wash, stipple and sand. The same small, linear
+// texture is sampled in metres on paint, masonry, glazing and galvanised steel.
+function weatherMap(low) {
+  const size = low ? 128 : 256, random = randomStream(9321)
+  const data = new Uint8ClampedArray(size * size * 4)
+  const lattice = Float32Array.from({ length: size * size }, () => random() - .5)
+  function field(u, v, w, h) {
+    const x = u*w, y = v*h, i = Math.floor(x), j = Math.floor(y)
+    const a = j*size, b = (j+1)%h*size, k = (i+1)%w
+    const p = lattice[a+i]*(1-x+i) + lattice[a+k]*(x-i)
+    const q = lattice[b+i]*(1-x+i) + lattice[b+k]*(x-i)
+    return p + (q-p)*(y-j)
+  }
+  for (let y=0; y<size; y++) for (let x=0; x<size; x++) {
+    const u=x/size, v=y/size, i=4*(y*size+x)
+    data[i]   = 128 + 173*field(u,v,8,8) + 91*field(u,v,32,32)
+    data[i+1] = 128 + 159*field(u,v,64,4) + 113*field(u,v,128,16)
+    data[i+2] = 128 + 225*field(u,v,64,64)
+    data[i+3] = random()*255
+  }
+  return tile(data, size, size, low)
+}
+
+// Eight rows of limewashed brick. Keep the recessed, rounded joint separate
+// from paint colour; its normal must change the light, not bake in an azimuth.
+function masonry(low) {
+  const w=512, h=256, random=randomStream(714)
+  const wash=new Uint8ClampedArray(w*h*4), normal=new Uint8ClampedArray(w*h*4)
+  const relief=new Float32Array(w*h), units=Float32Array.from({length:64}, random)
+  for (let y=0; y<h; y++) for (let x=0; x<w; x++) {
+    const j=y>>5, rowX=(x+(j%2)*32)%w, u=rowX%64+.5, v=y%32+.5
+    const brick=units[j*8+(rowX>>6)]-.5, sand=random()-.5, i=y*w+x
+    const a=Math.min(u,64-u)*1.375, b=Math.min(v,32-v)
+    const d=Math.min(a,b)-.085*Math.max(0,3-Math.abs(a-b))**2 + .55*sand
+    const fill=T.MathUtils.smoothstep(d,.65,3.6)
+    const value=201+43*fill+brick*10+9*sand
+    wash[4*i]=value; wash[4*i+1]=value; wash[4*i+2]=value-6*(1-fill); wash[4*i+3]=255
+    relief[i]=fill*(.0024+.0007*brick)+.00032*sand
+  }
+  for (let y=0; y<h; y++) for (let x=0; x<w; x++) {
+    const i=y*w+x, l=y*w+(x+w-1)%w, r=y*w+(x+1)%w
+    const dx=(relief[l]-relief[r])*w/(2*1.76)
+    const dy=(relief[(i+w*h-w)%(w*h)]-relief[(i+w)%(w*h)])*h/(2*.64)
+    normal[4*i]=127.5*(1+dx); normal[4*i+1]=127.5*(1+dy)
+    normal[4*i+2]=normal[4*i+3]=255
+  }
+  return { map: tile(wash,w,h,low), normalMap: tile(normal,w,h,low) }
+}
+
+// Positions are already in site coordinates. edgeDistance carries distances to
+// left/bottom/right/top in 1/512 m units, so profiling doesn't depend on zoom.
+function finishes(lighting, low) {
+  const weather = new T.Uniform(weatherMap(low))
+  const sun = new T.Uniform(lighting.sun ?? new T.Vector3())
+  const clock = lighting.clock ?? new T.Uniform(0)
+  function finish(kind, roughness, metalness, maps) {
+    const material = new T.MeshStandardMaterial({vertexColors:true, roughness, metalness, ...maps})
+    material.defines[kind] = 1
+    if (low) material.defines.ARCH_LOW = 1
+    material.onBeforeCompile = shader => {
+      shader.uniforms.coastalWear = weather
+      shader.uniforms.facadeSun = sun
+      shader.uniforms.facadeTime = clock
+      shader.vertexShader = `
+        varying vec3 vCoat;
+        #ifndef ARCH_BRICK
+          attribute vec4 edgeDistance;
+          varying vec4 vEdges;
+        #endif
+        #ifdef ARCH_GLASS
+          varying vec2 vBay;
+        #endif
+      ` + shader.vertexShader.replace('#include <begin_vertex>', `
+        #include <begin_vertex>
+        float across = abs(normal.x) > .85 ? position.z : position.x;
+        vec2 wallUV = abs(normal.y) > .7 ? position.xz : vec2(across,position.y);
+        vCoat = vec3(wallUV,position.y);
+        #ifndef ARCH_BRICK
+          vEdges = edgeDistance * (1./512.);
+        #endif
+        #ifdef ARCH_GLASS
+          vBay = uv;
+        #endif`)
+      shader.fragmentShader = `
+        uniform sampler2D coastalWear;
+        varying vec3 vCoat;
+        #ifndef ARCH_BRICK
+          varying vec4 vEdges;
+        #endif
+        #ifdef ARCH_GLASS
+          uniform vec3 facadeSun;
+          uniform float facadeTime;
+          varying vec2 vBay;
+        #endif
+      ` + shader.fragmentShader.replace('#include <normal_fragment_maps>', `
+        #include <normal_fragment_maps>
+        vec4 wash = texture2D(coastalWear,vCoat.xy*vec2(.257,.151))-.5;
+        #ifdef ARCH_LOW
+          vec4 grain = wash;
+        #else
+          vec4 grain = texture2D(coastalWear,vCoat.xy*1.37)-.5;
+        #endif
+        float damp = 1.-smoothstep(.035,.65,vCoat.z+.21*wash.r+.09*wash.g);
+        float runs = smoothstep(.08,.44,wash.g+.23*wash.r);
+        #ifndef ARCH_BRICK
+          vec2 edge = min(vEdges.xy,vEdges.zw);
+          vec2 aa = max(fwidth(vEdges.xy),vec2(.0001));
+        #endif
+        #ifdef ARCH_GLASS
+          // Sealant and accumulated salt along the bottom of a recessed pane.
+          vec2 inset = smoothstep(vec2(.003),vec2(.044)+aa,edge);
+          float seal = 1.-inset.x*inset.y;
+          float film = .45*runs + (1.-smoothstep(0.,.16,vEdges.y))*(.55+wash.r);
+          diffuseColor.rgb *= (.95-.54*seal+.16*wash.r)*(1.-.24*damp);
+          roughnessFactor += .075*film+.1*seal+.035*grain.a;
+          vec2 bow = (vEdges.xy-vEdges.zw)/max(vEdges.xy+vEdges.zw,vec2(.01));
+          vec2 bend = .004*bow+.009*wash.rg+.005*(vBay-.5);
+          normal = normalize(normal + mat3(viewMatrix)*vec3(bend.x,bend.y,-bend.x));
+        #else
+          float wear = .078*wash.r-.052*runs+.055*grain.b+.061*grain.a;
+          diffuseColor.rgb *= (1.+wear)*(1.-damp*vec3(.36,.34,.32));
+          roughnessFactor += .083*grain.r+.06*wash.g-.13*damp;
+          #ifdef ARCH_BRICK
+            float gap = vCoat.z > 19.5 ? 21.51-vCoat.z : min(19.15-vCoat.z,mod(3.75-vCoat.z,3.14));
+            diffuseColor.rgb *= 1.-(.28+.13*runs)*exp(-max(0.,gap)*10.);
+          #else
+            // A filtered rolled edge catches the grazing key. Use face derivatives
+            // rather than a fixed axis, including on diagonals and roof ribs.
+            #ifdef ARCH_ALLOY
+              float radius = .006;
+              roughnessFactor += .11*runs;
+              metalnessFactor *= 1.-.27*runs;
+            #else
+              float radius = .0035;
+            #endif
+            #if defined(ARCH_ALLOY) || !defined(ARCH_LOW)
+              vec2 curve = (1.-smoothstep(vec2(0.),aa+radius,edge))*radius/(aa+radius);
+              vec2 slope = sign(vEdges.xy-vEdges.zw)*curve;
+              vec3 along = dFdy(vViewPosition)*dFdx(vEdges.y)-dFdx(vViewPosition)*dFdy(vEdges.y);
+              along *= inversesqrt(max(1.e-22,dot(along,along)));
+              normal = normalize(normal+.78*(slope.x*along+slope.y*cross(normal,along)));
+            #endif
+            normal = normalize(normal+mat3(viewMatrix)*vec3(grain.b,grain.a,grain.r)*.074);
+          #endif
+        #endif`)
+      if (kind === 'ARCH_GLASS') shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
+        // Reuse Three's filtered scene probe and shadowed key, including their
+        // actual colour and intensity. No second sky, cube pass or painted sun.
+        vec3 ray = transformDirectionByInverseViewMatrix(reflect(-geometryViewDir,normal),viewMatrix);
+        float lobe = smoothstep(.988,1.,dot(ray,facadeSun));
+        float facing = clamp(dot(geometryViewDir,normal),0.,1.);
+        vec3 sky = reflectedLight.indirectSpecular * mix(1.42,3.65,facing);
+        vec3 gleam = reflectedLight.directSpecular * (.73+.39*lobe);
+        vec3 inside = totalDiffuse * (.48+.23*vBay.y);
+        // A few warm rooms behind the glazing; grouped by bay, not by pixel.
+        float lit = smoothstep(.84,.94,vBay.x)*(1.-.84*smoothstep(0.,1200.,facadeTime));
+        inside += vec3(.108,.052,.018)*lit*(.73+.24*wash.r);
+        outgoingLight = (inside+sky+gleam)*(1.-.68*seal-.08*film);
+        #include <opaque_fragment>`)
+    }
+    return material
+  }
+  return {
+    solid: finish('ARCH_COAT',.8,0), alloy: finish('ARCH_ALLOY',.32,.47),
+    brick: finish('ARCH_BRICK',.84,0,masonry(low)), glass: finish('ARCH_GLASS',.165,.18)
+  }
+}
+
 // East is +X. Facades are drawn looking at their local +Z face, in metres.
-export function buildings(scene, block) {
+export function buildings(scene, block, lighting = {}, low = false) {
   const pi = Math.PI, east = pi / 2, north = pi, west = -east
   const { sin, cos, tan } = Math
   const white = 0xf4f1e8, stone = 0xb5b0a6, silver = 0xb9c3c8, zinc = 0x737e85
   const iron = 0x344048, seal = 0x22292c, pane = 0x42606b, warm = 0xad855b
   const group = new T.Group()
   group.name = '호미곶 건축'
-  let seed = 714
-  const rand = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296)
-
-  const solid = new T.MeshStandardMaterial({ vertexColors: true, roughness: .77 })
-  const alloy = new T.MeshStandardMaterial({ vertexColors: true, roughness: .37, metalness: .33 })
-  const glass = new T.MeshStandardMaterial({ vertexColors: true, roughness: .19, metalness: .21 })
-  // A view-dependent sunrise reflection, without a second render or cube capture.
-  glass.onBeforeCompile = shader => {
-    const hook = '#include <opaque_fragment>'
-    shader.fragmentShader = shader.fragmentShader.replace(hook, `
-      vec3 ray = transformDirectionByInverseViewMatrix(reflect(-normalize(vViewPosition), normal), viewMatrix);
-      float horizon = smoothstep(-.06, .085, ray.y);
-      vec3 sky = mix(vec3(.92,.57,.39), vec3(.23,.44,.65), smoothstep(.01,.43,ray.y));
-      vec3 reflection = mix(vec3(.046,.052,.05), sky, horizon);
-      float glint = max(0.,dot(ray,normalize(vec3(.876,.065,.477))));
-      reflection += vec3(3.8,1.96,.85)*pow(glint,210.);
-      float edge = 1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.);
-      outgoingLight = outgoingLight*.68 + reflection*(.21+.48*edge*edge*edge);
-      ${hook}`)
-  }
-
-  // Limewashed running bond: the same relief drives subtle paint variation and bump.
-  const pixels = new Uint8Array(512 * 256 * 4)
-  for (let y = 0; y < 256; y++) for (let x = 0; x < 512; x++) {
-    const u = (x + (y >> 5 & 1) * 32) % 64, v = y % 32
-    const edge = Math.min(u, 63 - u, v, 31 - v)
-    const value = 244 + rand() * 9 - Math.max(0, 3 - edge) * 9
-    pixels.set([value, value, value, 255], (y * 512 + x) * 4)
-  }
-  const bond = new T.DataTexture(pixels, 512, 256)
-  bond.wrapS = bond.wrapT = T.RepeatWrapping
-  bond.magFilter = T.LinearFilter
-  bond.minFilter = T.LinearMipmapLinearFilter
-  bond.generateMipmaps = true
-  bond.needsUpdate = true
-  const brick = new T.MeshStandardMaterial({ vertexColors: true, map: bond, bumpMap: bond, bumpScale: .017, roughness: .88 })
+  // The original site stream after 512 × 256 paint samples. Keep layout and
+  // opening colours independent of material detail and device quality.
+  const rand = randomStream(3264873162), detail = randomStream(1947)
+  const { solid, alloy, brick, glass } = finishes(lighting,low)
 
   // One atlas for painted fascia lettering. No page elements or downloaded fonts.
   const atlas = typeof document !== 'undefined' ? document.createElement('canvas') : null
@@ -69,6 +220,7 @@ export function buildings(scene, block) {
       g.setAttribute('position', new T.Float32BufferAttribute(b.p, 3))
       g.setAttribute('color', new T.Uint8BufferAttribute(b.rgb, 3, true))
       if (b.uv.length) g.setAttribute('uv', new T.Float32BufferAttribute(b.uv, 2))
+      if (b.edges.length) g.setAttribute('edgeDistance', new T.Uint16BufferAttribute(b.edges, 4))
       g.setIndex(b.index)
       g.computeVertexNormals()
       g.computeBoundingSphere()
@@ -84,18 +236,27 @@ export function buildings(scene, block) {
   function patch(points, color, material = solid, uv, shade) {
     let b = batches.get(material)
     if (!b) {
-      b = { p: [], rgb: [], index: [], uv: [] }
+      b = { p: [], rgb: [], index: [], uv: [], edges: [] }
       batches.set(material, b)
     }
     const first = b.p.length / 3
+    const profile = material === alloy || material === glass || (material === solid && !low)
+    const quad = profile && points.length === 4
+    const length = ([x,y,z]) => Math.round(512*Math.hypot(x-points[0][0],y-points[0][1],z-points[0][2]))
+    const w = quad ? length(points[1]) : 0, h = quad ? length(points[3]) : 0
+    const film = material === glass ? detail() : 0
     tint.setHex(color)
     for (let i = 0; i < points.length; i++) {
       const [x, y, z] = points[i]
       b.p.push(ox + x * c + z * s, y, oz + z * c - x * s)
-      // Contact darkening at grade and under projecting courses.
-      const k = 255 * (.57 + .43 * Math.min(1, Math.max(0, y / .76))) * (shade ? shade[i] : 1)
+      const k = 255 * (shade ? shade[i] : 1)
       b.rgb.push(Math.round(tint.r * k), Math.round(tint.g * k), Math.round(tint.b * k))
-      if (uv) b.uv.push(uv[i * 2], uv[i * 2 + 1])
+      if (material === glass) b.uv.push(uv ?? 0,film)
+      else if (uv) b.uv.push(uv[i * 2], uv[i * 2 + 1])
+      if (quad) {
+        const u = i===1 || i===2 ? w : 0, v = i>=2 ? h : 0
+        b.edges.push(u,v,w-u,h-v)
+      } else if (profile) b.edges.push(512,512,512,512)
       if (i >= 2) b.index.push(first, first + i - 1, first + i)
     }
   }
@@ -103,18 +264,20 @@ export function buildings(scene, block) {
     const l = x - w / 2, r = l + w, a = y - h / 2, b = a + h
     patch([[l,a,z],[r,a,z],[r,b,z],[l,b,z]], color, material, uv, shade)
   }
-  function prism(bottom, top, color, material) {
-    patch(bottom.slice().reverse(), color, material)
-    patch(top, color, material)
+  function prism(bottom, top, color, material, caps = true) {
+    if (caps) {
+      patch(bottom.slice().reverse(), color, material)
+      patch(top, color, material)
+    }
     for (let i = 0; i < bottom.length; i++) {
       const j = (i + 1) % bottom.length
       patch([bottom[i],bottom[j],top[j],top[i]], color, material)
     }
   }
-  function box(x, y, z, w, h, d, color, material) {
+  function box(x, y, z, w, h, d, color, material, caps) {
     const l = x - w / 2, r = l + w, f = z + d / 2, b = f - d
     const rect = v => [[l,v,f],[r,v,f],[r,v,b],[l,v,b]]
-    prism(rect(y - h / 2), rect(y + h / 2), color, material)
+    prism(rect(y - h / 2), rect(y + h / 2), color, material, caps)
   }
   function bar(a, b, width, color, material = solid, depth = width) {
     const dir = new T.Vector3().fromArray(b).sub(new T.Vector3().fromArray(a)).normalize()
@@ -147,17 +310,23 @@ export function buildings(scene, block) {
     for (let i = 0; i < n; i++) {
       frame(x,z,i*step)
       const a = r0*k, b = r1*k
-      const uv = material === brick ? [0,y0/.64,2*a/1.76,y0/.64,2*b/1.76,y1/.64,0,y1/.64] : null
+      // Centre the bond so a taper cuts bricks at the arrises instead of
+      // stretching them across the diagonal of a triangulated face.
+      const u = i*3/8
+      const uv = material === brick ? [u-a/1.76,y0/.64,u+a/1.76,y0/.64,u+b/1.76,y1/.64,u-b/1.76,y1/.64] : null
       patch([[-a,y0,r0],[a,y0,r0],[b,y1,r1],[-b,y1,r1]], color, material, uv)
       rim.push([-b*c+r1*s,y1,r1*c+b*s])
     }
     frame(x,z)
     if (cap) patch(rim,color,material)
   }
-  function guard(w,y,z,spacing,metal = iron) {
+  function guard(w,y,z,spacing,closed = true) {
     const n = Math.ceil(w/spacing)
-    for (let i=0;i<n;i++) box(-w/2+w*i/n,y+.53,z,.042,1.06,.042,metal,alloy)
-    for (const h of [.17,.59,1.04]) box(0,y+h,z,w+.025,h===1.04 ? .055 : .032,.045,metal,alloy)
+    // Posts terminate inside the deck and handrail. Adjacent octants share a
+    // corner post; open balconies need the last one as well.
+    for (let i=0;i<n+(closed?0:1);i++)
+      box(-w/2+w*i/n,y+.53,z,.042,1.06,.042,iron,alloy,false)
+    for (const h of [.17,.59,1.04]) box(0,y+h,z,w+.025,h===1.04 ? .055 : .032,.045,h===1.04?0x48545a:iron,alloy)
   }
 
   // 1908 beacon: eight 3 m faces, continuous tapered shaft, six landings.
@@ -169,11 +338,13 @@ export function buildings(scene, block) {
     block(x,z,3.35,7.68)
     block(x,z,5.72,5.72)
     course(0,.26,r+.24,r+.24,stone)
+    course(.26,0,r+.24,r+.19,stone)
     course(.26,.25,r+.19,r+.05)
     course(.51,.18,r+.05,wall(.69))
     course(.69,18.46,wall(.69),wall(19.15),white,brick)
     for (const y of [3.75,6.89,10.03,13.17,16.31]) {
       const a=wall(y)
+      course(y,0,a,a+.015,stone)
       course(y,.08,a+.015,a+.077,0xcac6bf)
       course(y+.08,.09,a+.077,a+.077)
       course(y+.17,.08,a+.077,wall(y+.25))
@@ -204,15 +375,21 @@ export function buildings(scene, block) {
           bar([dx,y,d+.061],[dx,top,dt+.061],.15,white,solid,.18)
           box(dx,top-.059,dt+.09,.226,.126,.24,white)
           box(dx,y+.094,d+.092,.205,.19,.23,white)
+          const bead=f*(w/2-.024)
+          bar([bead,y,d+.048],[bead,top,dt+.048],.034,door?iron:stone,alloy,.04)
           if (door) {
             for (const j of [.44,1.28]) box(f*.312,y+j,d-.073*j+.055,.49,.62,.065,0x555d5d)
+            // Return the paired bronze pulls into the sloping door leaves.
+            for (const j of [.92,1.2]) box(f*.112,y+j,d-.073*j+.07,.052,.042,.105,warm,alloy)
             box(f*.112,1.51,d+.04,.038,.34,.052,warm,alloy)
           }
         }
         bar([0,y,d+.055],[0,top,dt+.055],.048,door?seal:stone)
         for (const j of door?[.81]:[.38,.71]) box(0,y+h*j,d-.073*h*j+.06,w,.055,.05,stone)
         box(0,y-.055,d+.07,w+.49,.136,.39,white)
+        box(0,y-.147,d+.048,w+.33,.05,.29,stone)
         box(0,top+.033,dt+.081,w+.54,.135,.38,white)
+        box(0,top-.055,dt+.061,w+.32,.042,.25,0xd6d2c8)
         const half=w/2+.28, g=top+.118
         patch([[-half,g,dt+.1],[half,g,dt+.1],[0,g+.39,dt+.1]],0xdad7cc)
         for (const f of [-1,1]) bar([f*half,g,dt+.1],[0,g+.42,dt+.1],.107,white,solid,.35)
@@ -221,16 +398,24 @@ export function buildings(scene, block) {
           for (let j=0;j<3;j++) box(0,.067+j*.13,4.30-.275*j,2.06-j*.08,.14,.38,stone)
           block(x,z+4.08,2.06,.84)
           box(1.02,1.58,d-.066,.39,.57,.088,iron)
+          for (const f of [-1,1]) for (const t of [-1,1])
+            box(1.02+f*.158,1.58+t*.247,d-.02,.017,.017,.012,warm,alloy)
           label('호미곶등대',1.02,1.61,d-.016,.355,.127,0xeac491)
         }
       }
     }
+    // Soffits are conspicuous looking up from the foot of the tower. Connect
+    // stepped courses with horizontal annuli rather than leaving sky gaps.
+    course(19.15,0,wall(19.15),2.26,stone)
     course(19.15,.23,2.26,2.76)
     course(19.38,.12,2.76,2.82,stone)
+    course(19.5,0,2.82,2.94,stone)
     course(19.5,.25,2.94,2.94)
-    drum(x,z,8,19.75,19.82,2.98,2.98,zinc)
+    course(19.75,0,2.94,2.98,iron,alloy)
+    drum(x,z,8,19.75,19.82,2.98,2.98,zinc,alloy)
     course(19.82,1.69,1.98,1.9,white,brick)
     course(21.51,.27,1.9,2.33)
+    course(21.78,0,2.33,2.39,stone)
     drum(x,z,8,21.78,21.97,2.39,2.39,white)
     for (let i=0;i<8;i++) {
       frame(x,z,i*pi/4)
@@ -243,7 +428,9 @@ export function buildings(scene, block) {
     }
     const lantern=(y,h,a,b,t,m=alloy) => drum(x,z,16,y,y+h,a,b,t,m,false)
     lantern(21.97,.46,1.64,1.64,white,solid)
+    lantern(22.43,0,1.64,1.7,zinc)
     lantern(22.43,.14,1.7,1.7,iron)
+    lantern(22.57,0,1.7,1.53,zinc)
     lantern(22.57,1.74,1.53,1.53,0x709097,glass)
     for (let i=0;i<16;i++) {
       frame(x,z,i*pi/8)
@@ -251,11 +438,14 @@ export function buildings(scene, block) {
       bar([-.3,22.57,1.55],[.3,24.31,1.55],.022,iron,alloy)
       box(0,23.44,1.55,.62,.028,.043,iron,alloy)
     }
+    lantern(24.31,0,1.53,1.62,zinc)
     lantern(24.31,.16,1.62,1.86,iron)
     lantern(24.47,.09,1.86,1.86,zinc)
     lantern(24.56,.57,1.86,1.12,0x434d52)
     lantern(25.13,.34,1.12,.32,0x505d61)
+    lantern(25.47,0,.32,.27,zinc)
     lantern(25.47,.17,.27,.27,iron)
+    drum(x,z,16,25.64,25.64,.27,.055,zinc,alloy)
     drum(x,z,8,25.64,26.4,.046,.022,iron,alloy)
   }
   lighthouse()
@@ -263,21 +453,43 @@ export function buildings(scene, block) {
 
   // Glazing strips with individual solar films, transoms, drip cap and deep sill.
   function windows(x,base,z,w,h,count,door=false,trim=silver) {
-    const step=w/count
+    const step=w/count, frameMat=trim===white?solid:alloy, room=detail()
+    // Form returns on the exposed jambs and on each walk-up door mullion.
+    // Spend the faces saved on the buried backs of the sill and drip cap.
+    function jamb(px,i) {
+      const r=i===count?.033:.0325
+      panel(px,base+h/2,z+.066,r*2,h,trim,frameMat)
+      for (const f of [-1,1]) {
+        if (!door && (f<0 ? i!==0 : i!==count)) continue
+        const dx=px+f*r, a=z+.066, b=z+.012
+        const l=f<0?b:a, rZ=f<0?a:b
+        patch([[dx,base,l],[dx,base,rZ],[dx,base+h,rZ],[dx,base+h,l]],trim,frameMat,null,[.71,.71,.62,.62])
+      }
+    }
+    function ledge(y,width,height,front) {
+      const l=x-width/2, r=x+width/2, a=y-height/2, b=y+height/2
+      const rect = d => [[l,a,d],[r,a,d],[r,b,d],[l,b,d]]
+      const rear=rect(z-.044), face=rect(front)
+      patch(face,trim,frameMat)
+      for(let i=0;i<4;i++) {
+        const j=(i+1)%4
+        patch([rear[i],rear[j],face[j],face[i]],trim,frameMat)
+      }
+    }
     panel(x,base+h/2,z+.018,w+.14,h+.15,seal)
     for(let i=0;i<count;i++) {
       const l=x-w/2+i*step
       const tone=[pane,0x425862,0x526873,0x364e59][Math.floor(rand()*4)]
-      panel(l+step/2,base+h/2,z+.034,step-.055,h-.06,tone,glass,null,[.82,.82,.53,.53])
-      panel(l,base+h/2,z+.066,.065,h,trim)
+      panel(l+step/2,base+h/2,z+.034,step-.055,h-.06,tone,glass,room,[.82,.82,.53,.53])
+      jamb(l,i)
     }
-    panel(x+w/2,base+h/2,z+.066,.066,h,trim)
-    box(x,base,z+.061,w+.17,.09,.21,trim)
-    box(x,base+h,z+.068,w+.18,.092,.24,trim)
-    panel(x,base+h*.76,z+.074,w,.055,trim)
+    jamb(x+w/2,count)
+    ledge(base,w+.17,.09,z+.166)
+    ledge(base+h,w+.18,.092,z+.188)
+    panel(x,base+h*.76,z+.074,w,.055,trim,frameMat)
     if (door) {
       for (const f of [-1,1]) {
-        box(x+f*step,base+h*.38,z+.09,.08,h*.76,.1,trim)
+        box(x+f*step,base+h*.38,z+.09,.08,h*.76,.1,trim,frameMat,false)
         box(x+f*.114,base+1.03,z+.146,.037,.59,.047,silver,alloy)
       }
       panel(x,base+.51,z+.084,step*2,.105,white)
@@ -307,7 +519,7 @@ export function buildings(scene, block) {
     const sideways=Math.abs(yaw)===east
     block(x,z,sideways?d:w,sideways?w:d)
     frame(x,z,yaw)
-    box(0,h/2,0,w,h,d,color)
+    box(0,h/2,0,w,h,d,color,solid,false)
     box(0,.238,0,w+.13,.48,d+.13,stone)
     box(0,h-.23,0,w+.14,.13,d+.14,zinc)
     box(0,h-.069,0,w+.32,.16,d+.32,white)
@@ -538,7 +750,7 @@ export function buildings(scene, block) {
       windows(0,y,f,width,2.28,Math.ceil(width/1.52),false,id%2?white:iron)
       if(id%3===0) {
         box(0,y-.18,f+.42,width,.22,1.05,stone)
-        guard(width,y-.09,f+.87,.63)
+        guard(width,y-.09,f+.87,.63,false)
       }
     }
     if(id%5===2) hip(w,h+.12,d,1.19,0x5b6468)

@@ -4,7 +4,8 @@ export const edge=[[106,-77],[105,-69],[99,-59],[90,-51],[81,-44],[81,-24],[81,2
 export const road=[[68,180],[56,84],[57,66],[62,32],[61,25],[56,10],[56,-6],[62,-28],[61,-44],[78,-48],[90,-55],[99,-65],[102,-75],[100,-84],[95,-90],[-3,-162],[-64,-184]]
 export const piers=[[104,-77,146,-77],[146,-77,170.5,-64.7]]
 export const decks=[[146,-77,4.35],[170.5,-64.7,6.5]]
-export const start={x:78.8,z:-13.6,yaw:Math.PI*.133,pitch:-.018}
+// A real spot in the opening between railings, looking through the fingers.
+export const start={x:78.8,z:-20.16,yaw:.499,pitch:.018}
 export function distance(x,z,[a,b,c,d]){
  const u=c-a,v=d-b,t=Math.max(0,Math.min(1,((x-a)*u+(z-b)*v)/(u*u+v*v)))
  return Math.hypot(x-a-u*t,z-b-v*t)

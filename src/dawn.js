@@ -67,18 +67,6 @@ function fieldTexture() {
   return texture
 }
 
-const common = /* glsl */ `
-  uniform vec3 sunlight;
-  uniform float seconds;
-  uniform sampler2D field;
-  const vec3 amber = vec3(1.0, 0.375, 0.087);
-  const vec3 deepWater = vec3(0.014, 0.064, 0.086);
-  const vec3 zenith = vec3(0.024, 0.097, 0.265);
-  vec3 horizon(float east) {
-    return mix(vec3(0.58, 0.425, 0.46), vec3(1.55, 0.437, 0.115), east);
-  }
-`
-
 const output = /* glsl */ `
     gl_FragColor = vec4(radiance, 1.0);
     #include <tonemapping_fragment>
@@ -97,75 +85,19 @@ const skyVertex = /* glsl */ `
   }
 `
 
-const skyFragment = /* glsl */ `
-  ${common}
-  varying vec3 sight;
-  void main() {
-    vec3 d = normalize(sight);
-    float h = max(0.0, d.y);
-    float east = max(0.0, dot(d.xz, sunlight.xz));
-    float toward = east * east;
-    float angle = length(d - sunlight);
-    float edge = max(0.0003, 0.55 * fwidth(angle));
-    float disc = 1.0 - smoothstep(0.009 - edge, 0.009 + edge, angle);
-    float halo = 0.63 * exp(-5.5 * angle) + 1.44 * exp(-27.0 * angle)
-               + 2.65 * exp(-123.0 * angle);
-    vec3 blue = mix(zenith, vec3(0.22, 0.425, 0.73), exp(-3.55 * h));
-    vec3 air = mix(blue, vec3(0.76, 0.327, 0.307), (0.46 + 0.2 * toward) * exp(-3.7 * h));
-    air = mix(air, horizon(toward), exp(-h * (10.0 - 4.2 * toward)));
-    air += amber * halo;
-
-    // Two cloud decks at different apparent altitudes. The finite denominator
-    // bends the layers into the haze instead of aliasing at the vanishing line.
-    vec2 drift = seconds * vec2(-0.00028, 0.00009);
-    vec2 q = d.xz / (h + 0.096);
-    vec2 upper = vec2(dot(q, vec2(0.43, -0.90)), dot(q, vec2(0.90, 0.43)));
-    upper *= vec2(0.093, 0.31);
-    upper += drift;
-    float warp = texture2D(field, upper * 0.53).b;
-    upper.y += 0.23 * warp;
-    float veil = texture2D(field, upper).b;
-    float fibers = texture2D(field, upper * vec2(2.13, 4.71) + 0.4 * drift).b;
-    float ice = smoothstep(0.47, 0.84, 0.73 * veil + 0.27 * fibers);
-    vec3 highLight = mix(vec3(0.59, 0.591, 0.731), vec3(1.72, 0.78, 0.49), exp(-3.8 * h));
-    air = mix(air, highLight + amber * halo, 0.61 * ice * smoothstep(0.045, 0.3, h));
-
-    vec2 lowUV = 0.073 * d.xz / (h + 0.048) + 3.1 * drift;
-    lowUV += vec2(0.015, 0.032) * fibers;
-    float bank = texture2D(field, lowUV).b;
-    float billow = texture2D(field, lowUV * 3.71 - drift).b;
-    float cloud = bank * 0.67 + billow * 0.33;
-    #ifndef LIGHTWEIGHT
-      cloud += (texture2D(field, lowUV * 11.8 + drift).b - 0.5) * 0.14;
-    #endif
-    float cover = smoothstep(0.448, 0.705, cloud + 0.09 * exp(-28.0 * h));
-    cover *= exp(-4.6 * h) * smoothstep(0.0, 0.021, h);
-    cover *= smoothstep(0.013, 0.108, angle);
-    float relief = texture2D(field, lowUV * 0.963 + 0.10 * drift).b;
-    float rim = clamp(0.56 + 2.8 * (bank - relief) - 1.2 * (cloud - 0.55), 0.0, 1.0);
-    vec3 shade = mix(vec3(0.23, 0.221, 0.305), vec3(0.53, 0.289, 0.29), toward);
-    vec3 fire = mix(vec3(0.86, 0.54, 0.51), vec3(1.95, 0.66, 0.243), toward);
-    vec3 radiance = mix(air, mix(shade, fire, rim) + 0.34 * amber * halo, cover);
-    radiance += vec3(17.0, 9.0, 3.7) * disc;
-    ${output}
-  }
-`
-
-// Fixed world-space sampling avoids swimming and re-tessellation during walks.
-// Concentrate the grid around the cliffs, hand and pier; flatten distant rings.
 function seaGeometry(low) {
   function axis(start, end, spacing) {
     const a = []
     for (let i = start; i < end; i += spacing) a.push(i)
     a.push(end)
-    for (let s = spacing; s < 850; s *= 1.34) {
+    for (let s = spacing; s < 395; s *= 1.205) {
       a.unshift(a[0] - s)
       a.push(a[a.length - 1] + s)
     }
     return a
   }
-  const xs = axis(68, 163, low ? 1 : 0.6)
-  const zs = axis(-91, 72, low ? 1.5 : 0.9)
+  const xs = axis(68, 163, low ? .9 : .51)
+  const zs = axis(-91, 72, low ? 1.21 : .73)
   const plane = new T.PlaneGeometry(1, 1, xs.length - 1, zs.length - 1)
   const p = plane.attributes.position
   for (let j = 0; j < zs.length; j++) {
@@ -176,156 +108,290 @@ function seaGeometry(low) {
   return plane
 }
 
-const seaVertex = /* glsl */ `
-  uniform float seconds;
-  varying vec3 surface;
-  varying vec2 gradient;
-  void main() {
-    vec2 p = position.xz;
-    vec4 kx = vec4(0.429, 0.671, 0.985, 1.432);
-    vec4 kz = vec4(0.121, -0.379, 0.508, -0.177);
-    vec4 phase = kx * p.x + kz * p.y + seconds * vec4(2.09, 2.75, 3.30, 3.76);
-    vec2 beyond = max(abs(p - vec2(115.0, -10.0)) - vec2(47.0, 81.0), 0.0);
-    float fade = 1.0 - smoothstep(0.0, 63.0, length(beyond));
-    vec4 amplitude = vec4(0.102, 0.062, 0.035, 0.019) * fade;
-    vec4 slope = cos(phase) * amplitude;
-    gradient = vec2(dot(slope, kx), dot(slope, kz));
-    surface = position;
-    surface.y += dot(sin(phase), amplitude);
-    gl_Position = projectionMatrix * viewMatrix * vec4(surface, 1.0);
-  }
+const common = /* glsl */ `
+ uniform vec3 sunlight;
+ uniform float seconds;
+ uniform float quality;
+ uniform sampler2D field;
+ const vec3 gold = vec3(1.,.486,.084);
+ const mat2 wind = mat2(.889,-.458,.458,.889);
+ float density(vec2 p){return texture2D(field,p).b;}
+ float sq(float x){return x*x;}
+ // A low layer of marine mist, direction-dependent in world space. Both
+ // hemispheres meet continuously, even if you walk all the way round the pier.
+ float vapour(vec3 d){
+  vec2 p=d.xz*2.9+vec2(3.1,33.2)*d.y+seconds*vec2(.00041,-.00004);
+  return .63*density(p)+.37*density(p*vec2(2.14,3.3));
+ }
+ // The last few arc minutes are dominated by the same irregular sea mist
+ // on both sides of the geometric horizon, not by the edge of the grid.
+ vec3 inversion(vec3 d,float mist){
+  float towards=pow(max(dot(d.xz,sunlight.xz),0.),3.);
+  return mix(vec3(.158,.155,.208),vec3(.453,.147,.045),towards)*(.82+.4*mist);
+ }
+ vec3 airLight(vec3 d){
+  float h=max(d.y,0.),a=length(d-sunlight),east=pow(max(dot(d.xz,sunlight.xz),0.),3.);
+  float progress=smoothstep(.055,.164,sunlight.y);
+  vec3 blue=mix(vec3(.026,.075,.183),vec3(.169,.244,.391),exp(-5.4*h));
+  vec3 low=mix(vec3(.353,.31,.396),vec3(1.014,.263,.019),east);
+  float rayleigh=exp(-h*(10.4-2.1*east));
+  // The low eastern column has a longer path through aerosol than the zenith.
+  vec3 extinction=vec3(1.)-vec3(.09,.21,.62)*east*exp(-sq((h-.108)/.128))*(1.-.5*progress);
+  vec3 base=mix(blue*extinction*(1.+.36*progress),low,rayleigh);
+  base+=vec3(.25,.068,.013)*exp(-sq((h-.032)/.041))*east;
+  base+=mix(vec3(.22,.093,.051),vec3(.405,.191,.026),east)*exp(-4.7*a);
+  base+=vec3(.181,.162,.057)*east*smoothstep(.024,.175,h)*exp(-sq(h/.32));
+  return base;
+ }
 `
 
-const seaFragment = /* glsl */ `
-  ${common}
-  uniform sampler2D reflection;
-  varying vec3 surface;
-  varying vec2 gradient;
-  const vec2 hand = vec2(120.77, 1.79);
-  const float seaLevel = ${SEA};
-
-  // Continue the eye ray through the water into the virtual (inverted) plane.
-  float reflectedHand(vec3 ray, vec2 slope) {
-    float dx = hand.x - surface.x;
-    if (dx * ray.x <= 0.0 || abs(ray.x) < 0.001) return 0.0;
-    vec3 hit = surface + ray * (dx / ray.x);
-    vec2 uv = vec2((hit.z - hand.y) / 12.0 + 0.5, (seaLevel - hit.y) / 10.0);
-    float depth = clamp(uv.y, 0.0, 1.0);
-    uv += vec2(slope.y * 0.39, slope.x * 0.84) * (0.24 + 1.2 * depth);
-    if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return 0.0;
-    return textureLod(reflection, uv, 0.0).a * (0.83 - 0.51 * depth);
+const skyFragment = /* glsl */ `
+ ${common}
+ varying vec3 sight;
+ // The slant through the cloud layer changes with altitude. Integrate
+ // extinction and self-shadow along three to five samples of a sheared bank.
+ float cloud(vec2 p, float z){
+  vec2 uv=p+vec2(.044,-.029)*z;
+  float n=density(uv);
+  float wr=density(uv*3.82+.03*z);
+  float f=.52*n+.251*wr+.229*density(uv*15.41+vec2(wr*.16,n*.085));
+  return smoothstep(.504,.644,f-.12*sq(z));
+ }
+ void main(){
+  vec3 d=normalize(sight);
+  float h=max(d.y,0.), a=length(d-sunlight);
+  float east=max(0.,dot(d.xz,sunlight.xz));
+  float mist=vapour(d);
+  vec3 radiance=airLight(d);
+  vec2 drift=seconds*vec2(-.00043,.000094);
+  vec2 p=wind*d.xz;
+  vec2 high=p*vec2(.135,.044)/(h+.091)+drift;
+  high.y+=.15*(density(high*.74)-.5);
+  float silk=.64*density(high)+.23*density(high*vec2(2.3,5.1))+.13*density(high*vec2(4.7,12.5));
+  vec3 ice=mix(vec3(.42,.44,.55),vec3(1.07,.471,.178),east*exp(-2.5*h));
+  radiance=mix(radiance,ice,.53*smoothstep(.485,.752,silk)*smoothstep(.025,.25,h));
+  vec2 uv=p*vec2(.052,.14)/(h+.082)+drift*2.6+vec2(.23,.48);
+  uv.y+=.062*(density(uv*.73)-.5);
+  float mass=0.,rim=0.,tr=1.;
+  #ifdef LIGHTWEIGHT
+   const int STEPS=3;
+  #else
+   const int STEPS=5;
+  #endif
+  float count=quality<.72?2.:min(float(STEPS),quality<.85?3.:5.);
+  for(int i=0;i<STEPS;i++){
+   if(float(i)>=count)break;
+   float z=(float(i)+.5)*2./count-1.;
+   vec2 q=uv+p*z*.023/(h+.21);
+   float rho=cloud(q,z);
+   float alpha=1.-exp(-rho*2.3/count);
+   float optical=density(q+wind*sunlight.xz*.041+z*.008);
+   rim+=tr*alpha*clamp(1.93-2.64*optical-.39*rho,.018,1.);
+   mass+=tr*alpha;tr*=1.-alpha;
   }
-
-  float surf(vec2 p, vec2 slope, float crest) {
-    float z = p.y;
-    float south = clamp((z - 31.0) / 34.0, 0.0, 1.0);
-    float north = clamp((-38.0 - z) / 13.0, 0.0, 1.0);
-    float coast = 89.0 - 21.0 * south + 20.0 * north + 0.596 * max(-51.0 - z, 0.0);
-    float shore = p.x - coast;
-    float shoreMask = smoothstep(-3.0, -0.8, shore) * (1.0 - smoothstep(85.0, 99.0, abs(z)));
-    float wrist = length(p - hand) - 1.65;
-    vec2 reef = (p - vec2(135.0, -44.0)) / vec2(14.0, 18.0);
-    float shoal = length(reef);
-    vec2 pier = abs(p - vec2(142.5, -67.5)) - vec2(34.5, 9.5);
-    float wall = length(max(pier, vec2(0.0)));
-    vec2 swell = vec2(seconds * 0.035, -seconds * 0.007);
-    float pockets = texture2D(field, p * 0.036 + vec2(0.41, 0.12)).b;
-    float chop = texture2D(field, p * 0.093 + swell).b;
-    float broken = 0.66 * pockets + 0.34 * chop;
-    float run = 0.5 + 0.5 * sin(1.56 * shore + 2.1 * seconds + pockets * 6.0);
-    float wash = 1.0 - smoothstep(0.2, 4.8, shore + 3.6 * (chop - 0.5) - run);
-    float stones = 1.0 - smoothstep(0.2, 3.8, abs(shore - 6.0 + 3.0 * (chop - 0.5)));
-    wash = shoreMask * max(wash, stones * smoothstep(0.49, 0.7, pockets));
-    wash = max(wash, (1.0 - smoothstep(0.76, 1.19, shoal)) * smoothstep(0.34, 0.63, pockets));
-    wash = max(wash, 1.0 - smoothstep(0.0, 1.45, wall));
-    float pulse = 0.38 * sin(seconds * 2.36 + 2.1 * wrist + chop * 4.0);
-    wash = max(wash, 1.0 - smoothstep(0.1, 1.9, wrist + pulse + 1.5 * (chop - 0.5)));
-    vec2 flow = p + slope * 0.32 + vec2(chop, pockets) * 0.86 + swell * 2.8;
-    vec2 lace = texture2D(field, flow * vec2(0.23, 0.17)).ba;
-    float net = 1.0 - smoothstep(0.01, 0.23, lace.y);
-    #ifndef LIGHTWEIGHT
-      net += 0.42 * (1.0 - smoothstep(0.0, 0.17, texture2D(field, flow * 0.73 - swell).a));
-    #endif
-    float foam = 0.57 * wash + 0.64 * broken + 0.34 * lace.x + crest * 0.64;
-    return wash * smoothstep(0.78, 1.12, foam + 0.24 * net) * (0.61 + 0.39 * min(net, 1.0));
-  }
-
-  void main() {
-    vec2 p = surface.xz;
-    vec3 delta = surface - cameraPosition;
-    float dist = length(delta);
-    vec3 ray = delta / dist;
-    vec2 drift = vec2(0.061, 0.011) * seconds;
-    vec2 a = texture2D(field, p * vec2(0.039, 0.023) + drift * 0.58).rg - 0.5;
-    mat2 turn = mat2(0.8, -0.6, 0.6, 0.8);
-    vec2 b = texture2D(field, (turn * p) * vec2(0.084, 0.064) + drift).rg - 0.5;
-    vec2 slope = gradient + vec2(0.232, 0.132) * a + (b * turn) * 0.151;
-    #ifndef LIGHTWEIGHT
-      vec2 ripple = texture2D(field, p * vec2(0.237, 0.164) + drift * 1.47).rg - 0.5;
-      slope += 0.092 * ripple;
-    #endif
-    vec3 n = normalize(vec3(-slope.x, 1.0, -slope.y));
-    vec3 reflected = reflect(ray, n);
-    float grazing = 1.0 - clamp(dot(-ray, n), 0.0, 1.0);
-    float fresnel = 0.038 + 0.962 * grazing * grazing * grazing * grazing * grazing;
-    float east = max(0.0, dot(ray.xz, sunlight.xz));
-    vec3 haze = horizon(east * east);
-    float skyWeight = exp(-6.5 * abs(reflected.y));
-    vec3 sky = mix(vec3(0.088, 0.179, 0.321), haze, skyWeight);
-    float visibleSky = smoothstep(-0.065, 0.095, reflected.y);
-    vec3 body = deepWater + vec3(0.009, 0.047, 0.051) * (0.52 + 2.1 * slope.x);
-    vec3 water = mix(body, sky, (0.12 + 0.65 * fresnel) * (0.21 + 0.79 * visibleSky));
-
-    // Widen the unresolved lobe at grazing angles as the texture mip levels
-    // lose slope variance. A second, sharper lobe breaks the path into glints.
-    vec3 error = reflected - sunlight;
-    float blur = smoothstep(24.0, 175.0, dist);
-    float width = mix(0.00032, 0.0052, blur);
-    float r2 = dot(error, error);
-    float glitter = exp(-r2 / width) * mix(11.0, 0.94, blur);
-    float path = exp(-r2 * 61.0) * (0.64 + 0.48 * blur);
-    water += amber * (glitter + path) * (0.36 + 0.64 * fresnel);
-    float silhouette = reflectedHand(ray, slope);
-    water = mix(water, vec3(0.023, 0.043, 0.053), silhouette);
-
-    float foam = surf(p, slope, surface.y - seaLevel);
-    vec3 froth = mix(vec3(0.49, 0.565, 0.65), vec3(1.23, 0.975, 0.78),
-                     clamp(0.43 + 3.2 * dot(n, sunlight), 0.0, 1.0));
-    water = mix(water, froth, foam);
-    // Marine haze retains a narrow cool waterline against the luminous sky.
-    float mist = 1.0 - exp(-0.0038 * 0.0038 * dist * dist);
-    vec3 distant = mix(vec3(0.17, 0.229, 0.315), haze, 0.29);
-    distant += amber * (0.24 * exp(-24.0 * (1.0 - east)) + 0.59 * exp(-244.0 * (1.0 - east)));
-    vec3 radiance = mix(water, distant, mist * 0.88);
-    ${output}
-  }
+  vec3 shadow=mix(vec3(.085,.10,.171),vec3(.137,.095,.107),east);
+  vec3 fire=mix(vec3(.295,.299,.361),vec3(1.22,.629,.081),east*exp(-2.28*h));
+  float masking=smoothstep(.009,.055,h)*mix(.32,1.,smoothstep(.026,.125,a));
+  // Wispy, scoured underside. Retain a smaller scale than the integrated
+  // density so the brightest fringes are not just blurred cloud outlines.
+  float filaments=density(uv*vec2(29.,53.)+vec2(silk,drift.y)-drift*7.);
+  float broken=clamp(.79+.54*filaments,.8,1.24);
+  radiance=mix(radiance,shadow,masking*mass*.91)+fire*rim*masking*broken;
+  radiance+=fire*.054*east*smoothstep(.12,.19,h);
+  // A cooler, irregular inversion layer separates the warm gap from the sea.
+  float driftMist=density(d.xz*vec2(7.7,10.4)+h*vec2(12.,92.)+drift*.8);
+  float bank=1.-smoothstep(-.002,.0045,d.y-.007*(mist+.62*driftMist-.67));
+  float fog=smoothstep(.31,.79,mist*.73+.27*driftMist)*exp(-h*54.);
+  radiance=mix(radiance,mix(vec3(.156,.157,.201),vec3(.36,.116,.037),east),fog*.77);
+  radiance=mix(radiance,mix(vec3(.093,.099,.134),vec3(.215,.063,.029),east),bank*(.28+.46*mist));
+  // A veiled solar aureole and a finite photosphere; no screen-space bloom.
+  float corona=.44*exp(-8.9*a)+1.26*exp(-31.*a)+2.53*exp(-125.*a);
+  float transmission=(1.-.68*mass*masking)*(1.-.38*fog);
+  radiance+=corona*gold*transmission;
+  float discAngle=length((d-sunlight)*vec3(1.,1.045,1.));
+  float aa=max(.00013,.55*fwidth(discAngle));
+  float disc=1.-smoothstep(.00695-aa,.00695+aa,discAngle);
+  radiance+=vec3(28.,17.,5.3)*disc*transmission;
+  float humid=smoothstep(-.002+.0026*(mist-.5),.003+.0038*(mist-.5),d.y);
+  radiance=mix(inversion(d,mist),radiance,humid);
+  #ifdef PROBE
+   radiance=mix(vec3(.047,.052,.068)+vec3(.074,.052,.029)*east,radiance,smoothstep(-.065,.015,d.y));
+  #endif
+  ${output}
+ }
 `
 
-export function dawn(scene, sun, low) {
-  const seconds = new T.Uniform(0)
-  const reflection = new T.Uniform(null)
-  const uniforms = { seconds, sunlight: new T.Uniform(sun), field: new T.Uniform(fieldTexture()) }
-  const defines = low ? { LIGHTWEIGHT: 1 } : {}
-  const sky = new T.Mesh(new T.BoxGeometry(), new T.ShaderMaterial({
-    uniforms, defines, vertexShader: skyVertex, fragmentShader: skyFragment,
-    side: T.BackSide, depthWrite: false,
-  }))
-  const sea = new T.Mesh(seaGeometry(low), new T.ShaderMaterial({
-    uniforms: { ...uniforms, reflection }, defines,
-    vertexShader: seaVertex, fragmentShader: seaFragment,
-  }))
-  sky.name = 'Dawn sky'
-  sea.name = 'East Sea'
-  sky.frustumCulled = sea.frustumCulled = false
-  // Let opaque land occlude expensive fragments before either material shades.
-  sea.renderOrder = 900
-  sky.renderOrder = 901
-  scene.add(sky, sea)
+// Deep-water dispersion. Independent swell trains, cross sea and shorter
+// wind chop have different directions and group velocities; no FFT buffers.
+const seaVertex=/* glsl */ `
+ uniform float seconds;
+ varying vec3 surface;
+ varying vec2 gradient;
+ varying float breaking;
+ void train(vec2 p,vec4 kx,vec4 kz,vec4 amplitude,vec4 offsets,float skew){
+  vec4 k=sqrt(kx*kx+kz*kz);
+  vec4 theta=kx*p.x+kz*p.y+seconds*sqrt(9.81*k)+offsets;
+  vec4 c=cos(theta),s=sin(theta);
+  vec4 slope=c*amplitude*(1.+.34*s);
+  gradient+=vec2(dot(slope,kx),dot(slope,kz));
+  vec4 sideways=skew*c*amplitude/k;
+  surface.xz+=vec2(dot(sideways,kx),dot(sideways,kz));
+  surface.y+=dot(amplitude,s+.17*(s*s-.5));
+  breaking+=dot(amplitude*k,s);
+ }
+ void main(){
+  surface=position;gradient=vec2(0.);breaking=0.;vec2 p=position.xz;
+  float D=length(p-cameraPosition.xz);
+  float edge=length(max(abs(p-vec2(115.,-9.))-vec2(46.,80.),0.));
+  float shelf=1.-smoothstep(11.,93.,edge);
+  float g=1.-smoothstep(110.,680.,D);
+  train(p,vec4(.234,.372,.478,.303),vec4(.12,-.052,.266,-.288),vec4(.126,.098,.066,.049)*g,vec4(1.,3.,5.,.4),.68);
+  train(p,vec4(.812,1.12,.739,1.64),vec4(-.238,.545,.73,.14),vec4(.063,.036,.027,.018)*shelf,vec4(.4,5.,.9,2.2),.52);
+  surface.y-=min(1.1,D*D*.00000035);
+  gl_Position=projectionMatrix*viewMatrix*vec4(surface,1.);
+ }
+`
 
-  function update(timeSeconds, camera) {
-    seconds.value = timeSeconds
-    // Camera uniforms come from Three; the sky ignores translation in its shader.
-  }
-  update.reflection = reflection
-  return update
+const seaFragment=/* glsl */ `
+ ${common}
+ varying vec3 surface;
+ varying vec2 gradient;
+ varying float breaking;
+ uniform sampler2D reflection;
+ uniform sampler2D wetRocks;
+ uniform mat4 mirrorVP;
+ const vec2 hand=vec2(120.77,1.79);
+ float mirror(vec2 slope,float D){
+  vec4 h=mirrorVP*vec4(surface.x,-2.7,surface.z,1.);
+  vec2 p=h.xy/max(.001,h.w)*.5+.5;
+  vec2 toward=normalize(surface.xz-cameraPosition.xz);
+  vec2 offset=vec2(dot(slope,vec2(-toward.y,toward.x)), -dot(slope,toward))*vec2(.184,.5)*min(1.,36./D);
+  vec2 uv=p+offset;
+  float area=min(min(uv.x,1.-uv.x),min(uv.y,1.-uv.y));
+  return textureLod(reflection,uv,1.25+smoothstep(60.,140.,D)).a*smoothstep(0.,.027,area);
+ }
+ // Interference fronts reach the rocks at different times. Fast inflow,
+ // slower dissipation, and old foam cells advected behind the new front.
+ float surf(vec2 p,vec2 slope,float wave,float D){
+  if(D>155.)return 0.;
+  float t=seconds;
+  float edge=89.-21.*smoothstep(31.,65.,p.y)+20.*smoothstep(38.,51.,-p.y)+.596*max(-51.-p.y,0.);
+  float shore=p.x-edge;
+  float wrist=length(p-hand)-1.28;
+  vec2 atlas=(p-vec2(52.,-118.))/vec2(128.,256.);
+  float edgeFade=smoothstep(0.,.025,min(min(atlas.x,1.-atlas.x),min(atlas.y,1.-atlas.y)));
+  float ledge=2.25-3.*textureLod(wetRocks,atlas,0.).r*edgeFade;
+  float pockets=density(p*.08+slope*.12+vec2(.04,.002)*t);
+  float ebb=density(p*.155+vec2(-.008,.022)*t);
+  float run=.49+.51*sin(1.68*t+1.72*shore+4.*ebb+wave*1.8);
+  float wash=(1.-smoothstep(.16,5.3,shore+3.6*(pockets-.5)-1.42*run))*smoothstep(-2.5,-.4,shore);
+  float splash=sin(2.04*t+2.4*ledge+3.7*pockets)+wave*2.;
+  float swellWash=smoothstep(-.75,.17,ledge+.36*run)*(1.-smoothstep(.22,1.42,ledge-.32*splash+.69*(ebb-.5)));
+  wash=max(wash*.69,swellWash);
+  float impact=sin(2.2*t+wrist*2.9+3.7*pockets);
+  wash=max(wash,1.-smoothstep(.04,1.45,wrist+.34*impact+1.7*(ebb-.5)-wave));
+  vec2 flow=p+vec2(pockets,ebb)*.78+slope*.34+vec2(.16,.031)*t;
+  vec2 foam=texture2D(field,flow*vec2(.23,.159)).ba;
+  float bubbles=1.-smoothstep(.015,.275,foam.y);
+  float remnant=1.-smoothstep(.04,.21,texture2D(field,flow*.72-vec2(.07,.026)*t).a);
+  float lace=.3*bubbles+.185*remnant+.22*foam.x+.2*pockets+.14*ebb;
+  float residue=wash*smoothstep(.45,.98,.428*wash+lace+.33*wave);
+  float caps=smoothstep(.164,.294,breaking+.089*(pockets-.5)) * smoothstep(.35,.64,ebb);
+  return clamp(residue*(.4+.6*bubbles)+caps*lace,0.,1.)*(1.-smoothstep(86.,150.,D));
+ }
+ void main(){
+  vec3 delta=surface-cameraPosition;
+  float D=length(delta),t=seconds;
+  vec3 ray=delta/D;
+  vec2 p=surface.xz,q=wind*p;
+  // Mip-filter wind bands with different advection, direction and warp.
+  // Gradients in wind coordinates are rotated back to world coordinates.
+  vec2 drift=vec2(.032,-.003)*t;
+  float farMix=smoothstep(68.,226.,D);
+  vec2 trunk=texture2D(field,q*vec2(.014,.009)+drift*.55).rg-.5;
+  // A short wave may move almost a whole texel in a phone frame. Integrate
+  // the unresolved band as roughness rather than sampling its peaks at 30Hz.
+  #ifdef LIGHTWEIGHT
+   const float bias=.74,unresolved=.0027;
+  #else
+   const float bias=.18,unresolved=.00049;
+  #endif
+  // Cross-wind wavelets shear the long crests. Varying the transverse
+  // wavelength avoids a stack of parallel highlights in the telephoto view.
+  vec2 mid=texture2D(field,(q+trunk*.45)*vec2(.058,.047)+drift*1.32,-.38+bias).rg-.5;
+  vec2 shortWave=texture2D(field,(q+trunk.yx*.126)*vec2(.146,.171)+drift*2.05,-.52+bias).rg-.5;
+  vec2 capillary=texture2D(field,(wind*q)*vec2(.34,.47)+vec2(.071,.022)*t,-.44+bias).rg-.5;
+  vec2 swell=gradient+trunk*vec2(.165,.103)*wind;
+  #ifdef LIGHTWEIGHT
+   vec2 ripples=mid*vec2(.258,.194)+shortWave*vec2(.206,.161)+capillary*vec2(.092,.085);
+  #else
+   vec2 ripples=mid*vec2(.291,.206)+shortWave*vec2(.285,.198)+capillary*vec2(.154,.123);
+   ripples+=(texture2D(field,q*vec2(.59,.861)+drift*3.7,-.36).rg-.5)*vec2(.107,.101);
+  #endif
+  vec2 slope=swell+ripples*wind;
+  vec3 n=normalize(vec3(-slope.x,1.,-slope.y)),r=reflect(ray,n);
+  float facing=clamp(dot(n,-ray),0.,1.);
+  float fresnel=.027+.973*pow(1.-facing,5.);
+  float up=smoothstep(-.025,.165,r.y);
+  float side=length(normalize(ray.xz)-normalize(sunlight.xz));
+  float facingSun=exp(-6.6*side);
+  vec3 sea=mix(vec3(.010,.020,.036),vec3(.026,.079,.098),clamp(.41+(surface.y+2.7)+1.4*dot(n,sunlight),0.,1.));
+  vec3 sky=airLight(normalize(vec3(r.x,abs(r.y)+.068,r.z)));
+  float trough=clamp(.8+2.15*dot(swell,normalize(sunlight.xz))+.56*breaking,.29,1.21);
+  vec3 water=mix(sea,sky*(.51+.31*up),(.12+.74*fresnel)*(.12+.88*up))*trough;
+  // Broaden the solar BRDF by the unresolved normal variance instead of
+  // thresholding single-pixel highlights. Short and broad lobes conserve a
+  // continuous field of broken gold through the foreground.
+  vec3 err=r-sunlight;
+  float foot=clamp(length(fwidth(p)),0.,1.7);
+  float variance=.00056+unresolved+.0013*smoothstep(.024,.31,foot)+.00175*farMix;
+  float d2=dot(err,err);
+  float points=exp(-d2/variance)*(.0082/variance);
+  float streak=exp(-d2/(.0062+.01*farMix))*.39;
+  // Unresolved tilted facets still catch light at the foot of a swell.
+  // Broadening is governed by footprint and approach, not screen position.
+  float nearLobe=smoothstep(.065,.225,-ray.y);
+  float flake=dot(mid,vec2(.87,.35))+.59*shortWave.x+.29*capillary.y;
+  float facet=smoothstep(.023,.423,flake+.21*dot(swell,normalize(ray.xz)));
+  float coronaPath=exp(-sq(side/(.075+.048*nearLobe)))*(.019+1.19*facet*(.34+nearLobe));
+  water+=gold*(points+streak+coronaPath)*(.21+.79*sqrt(fresnel))*trough;
+  float reflectionWeight=mirror(slope,D);
+  water=mix(water,vec3(.011,.012,.016),reflectionWeight*(.49+.37*fresnel)*(1.-.48*facet));
+  // The long-way footprint eventually spans many metres per pixel. Use a
+  // cylindrical, continuous angular spectrum then, not flat fog-colour bands.
+  vec2 band=ray.xz*vec2(5.8,6.7)+vec2(3.8,52.)*ray.y;
+  float l=density(band+vec2(.003,.017)*t);
+  vec3 fine=texture2D(field,band*vec2(1.76,2.5)+vec2(.012,.044)*t).rgb-.5;
+  vec2 chop=texture2D(field,ray.xz*vec2(13.2,17.1)+vec2(7.,32.)*ray.y+vec2(.002,.023)*t,-.64).rg-.5;
+  float facets=1.7*chop.x+.94*chop.y+1.35*fine.z+1.47*(l-.5)+1.26*breaking;
+  float seaGrain=clamp(.81+facets,.15,1.94);
+  vec3 offshore=mix(vec3(.039,.058,.091),vec3(.087,.048,.04),facingSun);
+  offshore+=gold*(.052*facingSun+exp(-sq(side/.053))*(.186+1.27*smoothstep(.06,.82,facets)));
+  float mist=vapour(ray);
+  float haze=clamp(.15+.44*mist+.09*sin(ray.z*74.+l*2.),.12,.65);
+  offshore=offshore*seaGrain+vec3(.045,.029,.025)*haze;
+  // Extinction on the last stretch is strongest where sea fog is thick.
+  // Keep the angular pattern shared across both sides of the horizon.
+  float air=smoothstep(425.,1610.,D*(.59+mist));
+  float edge=min(-.0036,-.0082+.0046*(mist-.5)+.0013*facets);
+  float veil=smoothstep(edge,-.003,ray.y);
+  water=mix(water,offshore,farMix);
+  water=mix(water,inversion(ray,mist),mix(.46*air,1.,veil));
+  float foam=surf(p,slope,surface.y+2.7,D);
+  vec3 spume=mix(vec3(.222,.269,.33),vec3(.84,.57,.309),clamp(.29+2.7*dot(n,sunlight),0.,1.));
+  vec3 radiance=mix(water,spume,foam);
+  ${output}
+ }
+`
+
+export function dawn(scene,sun,low,seconds=new T.Uniform(0),wetRocks=null){
+ const quality=new T.Uniform(low?.78:1)
+ const uniforms={seconds,quality,sunlight:new T.Uniform(sun),field:new T.Uniform(fieldTexture())}
+ const defines=low?{LIGHTWEIGHT:1}:{}
+ const sky=new T.Mesh(new T.BoxGeometry(),new T.ShaderMaterial({uniforms,defines,vertexShader:skyVertex,fragmentShader:skyFragment,side:T.BackSide,depthWrite:false}))
+ const sea=new T.Mesh(seaGeometry(low),new T.ShaderMaterial({uniforms:{...uniforms,wetRocks:new T.Uniform(wetRocks),reflection:new T.Uniform(null),mirrorVP:new T.Uniform(new T.Matrix4())},defines,vertexShader:seaVertex,fragmentShader:seaFragment}))
+ sky.name='Dawn sky';sea.name='East Sea';sky.frustumCulled=sea.frustumCulled=false
+ sea.renderOrder=900;sky.renderOrder=901;scene.add(sky,sea)
+ const update=(t,camera,scale=1)=>{seconds.value=t;quality.value=low?Math.min(.78,scale):scale}
+ return Object.assign(update,{sky,sea})
 }

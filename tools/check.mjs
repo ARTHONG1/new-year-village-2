@@ -13,7 +13,7 @@ const url=process.argv[2]||'http://127.0.0.1:5192/',dir='.shots/'+(url.startsWit
 mkdirSync(dir,{recursive:true})
 const report=[]
 try{for(const mobile of [false,true]){
- const profile=mobile?'phone':'pc',opts=mobile?{isMobile:true,hasTouch:true,deviceScaleFactor:3,viewport:{width:390,height:760}}:{viewport:{width:1440,height:810}}
+ const profile=mobile?'phone':'pc',opts=mobile?{isMobile:true,hasTouch:true,deviceScaleFactor:3,viewport:{width:390,height:844}}:{viewport:{width:1440,height:810}}
  const page=await browser.newPage(opts),issues=[],requests=[]
  page.on('pageerror',e=>{issues.push(e.message);console.log('ERROR',e.message.slice(0,480))})
  page.on('request',r=>requests.push(r.url()))
@@ -39,8 +39,8 @@ try{for(const mobile of [false,true]){
   await view(39,0,Math.PI,.03);await page.keyboard.down('ArrowUp');await frames(15);await page.keyboard.up('ArrowUp');assert((await pose()).x<38.8)
  }else{
   const client=await page.context().newCDPSession(page);const touch=(type,points)=>client.send('Input.dispatchTouchEvent',{type,touchPoints:points.map(([x,y,id])=>({x,y,id}))})
-  await touch('touchStart',[[66,670,1]]);await touch('touchStart',[[66,670,1],[305,340,2]])
-  await touch('touchMove',[[66,620,1],[126,370,2]]);await frames(25);await touch('touchEnd',[])
+  await touch('touchStart',[[66,756,1]]);await touch('touchStart',[[66,756,1],[305,340,2]])
+  await touch('touchMove',[[66,706,1],[126,370,2]]);await frames(25);await touch('touchEnd',[])
   let moved=await pose();console.log('touch',moved);assert(moved.z>start.z+.35&&moved.yaw>start.yaw+.75&&moved.pitch>0)
   for(let k=0;k<4;k++){await touch('touchStart',[[344,250,1]]);await touch('touchMove',[[54,250,1]]);await touch('touchEnd',[])}
   assert((await pose()).yaw>2*Math.PI)

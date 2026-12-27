@@ -1,6 +1,8 @@
 import * as T from 'three'
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js'
 import {coast,piers,decks,road} from './plan.js'
+import {reefs} from './reef.js'
+import {finish,wind} from './finishes.js'
 const pi=Math.PI,tau=2*pi
 const v=(x,y,z)=>new T.Vector3(x,y,z)
 const up=v(0,1,0)
@@ -12,8 +14,8 @@ function surface(kind,rand,low){
  const cols=stone?10:1,rows=stone?16:wood?32:1,w=n/cols,h=n/rows
  if(stone||wood)for(let j=0;j<rows;j++)for(let i=-1;i<cols;i++){
   let x=(i+j%2*.5)*w,y=j*h,k=rand()*22-11
-  ctx.fillStyle=stone?`rgb(${177+k},${168+k},${156+k})`:`rgb(${139+k},${101+k},${75+k})`;ctx.fillRect(x+1,y+1,w-1.6,h-1.8)
-  ctx.fillStyle='#ffffff48';ctx.fillRect(x+1,y+1,w-1,1);ctx.fillRect(x+1,y+1,1,h-1)
+  // Sub-pixel joints, bevel and fasteners are resolved in the material.
+  ctx.fillStyle=stone?`rgb(${177+k},${171+k},${164+k})`:`rgb(${148+k},${112+k},${88+k})`;ctx.fillRect(x,y,w+1,h+1)
   if(wood)for(let l=0;l<35;l++){ctx.fillStyle=rand()>.5?'#ffefbe16':'#240e0420';ctx.fillRect(x+rand()*w,y+rand()*h,w*rand()*.6,.3+rand())}
  }
  if(grass)for(let j=0;j<n*40;j++){
@@ -25,9 +27,10 @@ function surface(kind,rand,low){
   for(let j=0;j<3;j++)d[i+j]+=grain
  }
  ctx.putImageData(data,0,0);const map=new T.CanvasTexture(canvas);map.colorSpace=T.SRGBColorSpace;map.wrapS=map.wrapT=T.RepeatWrapping;map.anisotropy=low?4:8
- return new T.MeshStandardMaterial({map,vertexColors:true,roughness:stone?.64:.9,bumpMap:grass||low?null:map,bumpScale:.018})
+ const m=new T.MeshStandardMaterial({map,vertexColors:true,roughness:.88,bumpMap:tar&&!low?map:null,bumpScale:.01})
+ return wood||stone?finish(m,wood):m
 }
-export function ground(scene,nav,low){
+export function ground(scene,nav,low,lighting={}){
  let state=82171;const rand=()=>((state=Math.imul(1664525,state)+1013904223>>>0)/4294967296)
  // A blurred contact layer keeps the footings seated even when the sun is low.
  const shadows=[],shade=(x,y,z,w,d)=>shadows.push([x,y,z,w,d])
@@ -36,12 +39,20 @@ export function ground(scene,nav,low){
  const metal=new T.MeshStandardMaterial({vertexColors:true,roughness:.41,metalness:.37}),plain=new T.MeshStandardMaterial({vertexColors:true,roughness:.82}),lit=new T.MeshBasicMaterial({vertexColors:true}),piles=new Map()
  function put(geo,mat,color,x,y,z,rotation=0,uv=0){
   if(geo.index)geo=geo.toNonIndexed()
+  if(uv){
+   const p=geo.attributes.position,n=geo.attributes.normal
+   for(let i=0;i<p.count;i++){
+    const wall=Math.abs(n.getY(i))<.6
+    const u=wall&&Math.abs(n.getX(i))>.7?p.getZ(i):p.getX(i)
+    // Keep the grain parallel to each pier, including its return at the bend.
+    geo.attributes.uv.setXY(i,(u+x)/uv,((wall?-p.getY(i):p.getZ(i))+z)/uv)
+   }
+  }
   if(typeof rotation==='number')geo.rotateY(rotation);else geo.applyQuaternion(rotation)
   geo.translate(x,y,z)
   const pos=geo.attributes.position,col=new T.Color(color),rgb=new Float32Array(pos.count*3)
   for(let i=0;i<pos.count;i++){
    col.toArray(rgb,i*3)
-   if(uv)geo.attributes.uv.setXY(i,pos.getX(i)/uv,pos.getZ(i)/uv)
   }
   geo.setAttribute('color',new T.BufferAttribute(rgb,3))
   if(!piles.has(mat))piles.set(mat,[]);piles.get(mat).push(geo)
@@ -75,9 +86,8 @@ export function ground(scene,nav,low){
  for(const [r,y,h,c] of [[5.32,.075,.18,0x918886],[5.04,.19,.16,0xb4a99e],[4.83,.285,.1,0x494851],[4.51,.34,.08,0x52656b],[2.1,.415,.2,0x3d3b39],[1.87,.598,.246,0x736259]])cyl(plain,c,0,y,0,r,r+.018,h,96)
  for(let r of [4.68,3.7,2.38])put(new T.TorusGeometry(r,.047,8,100).rotateX(pi/2),metal,0xc99149,0,.39,0)
  for(let i=0;i<48;i++)box(metal,0xb38a57,3.03*Math.cos(i*tau/48),.389,3.03*Math.sin(i*tau/48),1.08,.025,.056,-i*tau/48)
- cyl(plain,0x212426,120.77,-2.96,1.79,1.79,2.14,1.05,64)
+ // The bronze enters the surf directly. No exposed cylindrical footing.
  // Weathered basalt shelves with wet tide lines. Instance variants in clusters round the coves.
- const rocks=new T.MeshStandardMaterial({vertexColors:true,roughness:.65,flatShading:false})
  const batches=Array.from({length:6},()=>[])
  function rock(x,y,z,s){const obj=new T.Object3D();obj.position.set(x,y,z);obj.rotation.set(rand()*.38,rand()*pi,rand()*.32);obj.scale.set(s*(1+rand()),s*(.34+rand()*.62),s);obj.updateMatrix();batches[Math.floor(rand()*6)].push([obj.matrix,new T.Color().setScalar(.51+rand()*.7)])}
  along([...top,top[0]],(L,a,at,i)=>{
@@ -88,16 +98,9 @@ export function ground(scene,nav,low){
  })
  for(let i=0;i<106;i++)rock(135+(rand()+rand()-1)*17,-2.6,-44+(rand()+rand()-1)*21,1+rand()*3.35)
  for(let i=0;i<74;i++)rock(116+(rand()-.5)*22,-2.95,-83+(rand()-.5)*33,.55+rand()*2.45)
- for(let i=0;i<22;i++)rock(120.77+Math.sin(i*5)*1.78,-2.86,1.79+Math.cos(i*5)*1.8,.4+rand()*.47)
- batches.forEach((batch,k)=>{
-  const g=new T.DodecahedronGeometry(1,low?0:1),p=g.attributes.position,cols=[]
-  for(let i=0;i<p.count;i++){
-   let x=p.getX(i),y=p.getY(i),z=p.getZ(i),n=Math.sin(7*x+2*z+k)*Math.cos(6*z-3*y)+.43*Math.sin(25*y+x*13+k+21*z)
-   p.setXYZ(i,x+.12*n,.85*y+.15*n+.1*x,z+.16*n);let shade=.9+n*.17;new T.Color(y<.24?0x25242a:y<.57?0x464346:0x655d55).multiplyScalar(shade).toArray(cols,i*3)
-  }
-  g.computeVertexNormals();g.setAttribute('color',new T.Float32BufferAttribute(cols,3))
-  let mesh=new T.InstancedMesh(g,rocks,batch.length);batch.forEach(([mat,c],i)=>{mesh.setMatrixAt(i,mat);mesh.setColorAt(i,c)});mesh.receiveShadow=true;scene.add(mesh)
- })
+ // Keep the deterministic stream for land obstacles unchanged after removing the artificial rock ring.
+ for(let i=0;i<22*8;i++)rand()
+ const shore=reefs(scene,batches,low,lighting)
  // Revetment: broad steps down to the tide, capped with flamed granite.
  for(let i=0;i<=12;i++)box(stone,i>9?0x766e68:0xc2b9ab,82.65+i*.53,-.14-i*.207,-4.5,1.1,.263,67.4,0,3.8)
  function railing(path,y=.02){along(path,(L,a,at)=>{
@@ -141,13 +144,32 @@ export function ground(scene,nav,low){
   for(let j=0;j<3;j++)box(plain,0x84573c,x,.605+j*.14,z+Math.sign(z)*.28,2.35,.11,.063)
  }
  // Individual bent trunks, branches and clumps of needles with a perforated silhouette.
- const foliage=[]
+ // Cluster windbreaks geographically. A single 500 m wide bounding sphere
+ // used to submit every branch even with the camera pointed out to sea.
+ const groves=Array.from({length:4},()=>({foliage:[],branches:[]}))
+ const groveAt=(x,z)=>groves[x< -248?0:x>0?1:z<0?2:3]
+ const bark=new T.MeshStandardMaterial({vertexColors:true,roughness:.95}),clock=lighting.clock??new T.Uniform(0)
+ bark.onBeforeCompile=s=>{
+  s.vertexShader='varying vec3 woodPos;\n'+s.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n woodPos=position;')
+  s.fragmentShader='varying vec3 woodPos;\n'+s.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
+    float u=dot(woodPos,vec3(118.,3.4,82.))+.73*sin(woodPos.y*18.);
+    float scale=sin(u)+sin(dot(woodPos,vec3(49.,9.,102.))+.94*sin(u));
+    diffuseColor.rgb*=(1.+.28*scale*(1.-smoothstep(.34,3.,fwidth(u))));`)
+ }
  function pine(x,z,h){
-  shade(x,-.037,z,h*.62,h*.58);nav.round(x,z,.18);let tip=v(x+rand()*1.3-.65,h*.78,z+rand()-.5)
-  beam(plain,0x594033,v(x,-.15,z),tip,h*.024)
+  const {foliage}=groveAt(x,z)
+  shade(x,x>0?-.014:-.037,z,h*.62,h*.58);nav.round(x,z,.18);let tip=v(x+rand()*1.3-.65,h*.78,z+rand()-.5)
+  const foot=v(x,-.15,z),elbow=foot.clone().lerp(tip,.46).add(v(-.22,.012,.16*Math.sin(x)))
+  function trunk(a,b,r,R){const d=b.clone().sub(a),c=a.clone().lerp(b,.5);put(new T.CylinderGeometry(R,r,d.length()+.09,8),bark,0x755849,c.x,c.y,c.z,new T.Quaternion().setFromUnitVectors(up,d.normalize()))}
+  trunk(foot,elbow,h*.035,h*.021);trunk(elbow,tip,h*.023,h*.008)
   for(let i=0;i<9;i++){
    let t=i*2.38,d=h*(.32-i*.032),p=tip.clone().add(v(d*Math.sin(t),(.05*i-.19)*h,d*Math.cos(t)))
-   beam(plain,0x4a382b,tip.clone().add(v(0,-h*(.45-i*.05),0)),p,.052,5)
+   const a=elbow.clone().lerp(tip,.084+i*.105),fork=a.clone().lerp(p,.62);fork.y-=.135
+   beam(bark,0x664b3c,a,fork,.049,5);beam(bark,0x725340,fork,p,.027,5)
+   if(!low&&x> -170)for(const sign of [-1,1]){
+    const end=p.clone().add(v(.098+sign*h*.103*Math.cos(t),.132,-sign*h*.112*Math.sin(t)))
+    beam(bark,0x614d3e,fork,end,.018,4)
+   }
    let obj=new T.Object3D();obj.position.copy(p);obj.rotation.set(rand()*.4,t,rand()*.36-.18);obj.scale.set(h*.23,h*(.07+rand()*.07),h*.18);obj.updateMatrix();foliage.push([obj.matrix,new T.Color([0x384328,0x485235,0x384731,0x495131][i%4]).multiplyScalar(.61+rand()*.58)])
   }
  }
@@ -178,11 +200,28 @@ export function ground(scene,nav,low){
  for(let i=0;i<18;i++)twig(128,129,tau*i/18,58+rand()*38,3)
  const needlesMap=new T.CanvasTexture(needles);needlesMap.colorSpace=T.SRGBColorSpace
  const planes=mergeGeometries([new T.PlaneGeometry(3.15,3.02).rotateX(-pi*.33),new T.PlaneGeometry(3,3.15).rotateY(pi/2)])
- const sprays=new T.InstancedMesh(planes,new T.MeshLambertMaterial({map:needlesMap,side:T.DoubleSide,alphaTest:.38}),foliage.length)
- foliage.forEach(([m,c],i)=>{sprays.setMatrixAt(i,m);sprays.setColorAt(i,c.clone().multiplyScalar(1.92))});sprays.receiveShadow=true;scene.add(sprays)
- const crown=new T.IcosahedronGeometry(.78,0),points=crown.attributes.position
+ const twigs=wind(new T.MeshLambertMaterial({map:needlesMap,side:T.DoubleSide,alphaTest:.41,emissive:0x14170c}),clock,.052)
+ const canopy=wind(new T.MeshLambertMaterial({emissive:0x12150c}),clock,.029)
+ const crown=new T.IcosahedronGeometry(.63,low?0:1),points=crown.attributes.position
  for(let i=0;i<points.count;i++){let p=v().fromBufferAttribute(points,i);p.multiplyScalar(.94+.21*Math.cos(p.x*41+p.y*19+p.z*32));points.setXYZ(i,p.x,p.y,p.z)}
- crown.computeVertexNormals();const leaves=new T.InstancedMesh(crown,new T.MeshLambertMaterial(),foliage.length);foliage.forEach(([m,c],i)=>{leaves.setMatrixAt(i,m);leaves.setColorAt(i,c)});leaves.castShadow=leaves.receiveShadow=true;scene.add(leaves)
+ crown.computeVertexNormals()
+ for(const g of piles.get(bark)){
+  const p=g.attributes.position;groveAt(p.getX(0),p.getZ(0)).branches.push(g)
+ }
+ piles.delete(bark)
+ for(const grove of groves){
+  const {foliage,branches}=grove
+  const trunks=new T.Mesh(mergeGeometries(branches),bark)
+  const sprays=new T.InstancedMesh(planes,twigs,foliage.length),leaves=new T.InstancedMesh(crown,canopy,foliage.length)
+  foliage.forEach(([m,c],i)=>{
+   sprays.setMatrixAt(i,m);sprays.setColorAt(i,c.clone().multiplyScalar(1.92))
+   leaves.setMatrixAt(i,m);leaves.setColorAt(i,c)
+  })
+  trunks.castShadow=leaves.castShadow=true
+  sprays.receiveShadow=leaves.receiveShadow=trunks.receiveShadow=true
+  scene.add(trunks,leaves,sprays)
+  sprays.computeBoundingBox();grove.sprays=sprays
+ }
  for(let i=0;i<55;i++){
   const a=1.21+i*.07,r=540+rand()*164,h=12+rand()*62
   put(new T.IcosahedronGeometry(1,1).scale(118,h,145),plain,0x525762,r*Math.cos(a),-10,r*Math.sin(a))
@@ -190,4 +229,11 @@ export function ground(scene,nav,low){
  for(const [material,geos] of piles){
   const mesh=new T.Mesh(mergeGeometries(geos),material);mesh.castShadow=material!==lit&&material!==grass&&material!==tar;mesh.receiveShadow=true;scene.add(mesh)
  }
+ return Object.assign((t,camera,scale)=>{
+  shore(camera,scale)
+  for(const {sprays} of groves){
+   const distance=sprays.boundingBox.distanceToPoint(camera.position)
+   sprays.visible=distance<(low?89:136)*scale+(sprays.visible?6:0)
+  }
+ },{field:shore.field})
 }
