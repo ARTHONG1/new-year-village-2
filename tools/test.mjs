@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {navigation,start,piers,decks,inside,coast,sunriseView} from '../src/plan.js'
-import {sunAt,events,midnight,kst,DAY,DEG,RISE,RADIUS,eventLabel} from '../src/solar.js'
+import {HOMIGOT,sunAt,events,midnight,kst,DAY,DEG,RISE,RADIUS,eventLabel} from '../src/solar.js'
 const nav=navigation()
 test('start and major sights on land',()=>{for(const [x,z] of [[start.x,start.z],[0,0],[41,-63],[-203,-6]])assert(inside(x,z,coast));assert(nav.valid(start.x,start.z));assert(!inside(120.77,1.79,coast))})
 test('actual solar azimuth and the sea hand fit the entry portrait lens year-round',()=>{
@@ -11,12 +11,33 @@ test('actual solar azimuth and the sea hand fit the entry portrait lens year-rou
   for(const a of [s.yaw,sunAt(rise+1800000).yaw,Math.atan2(1.79-view.z,120.77-view.x)])assert(Math.abs(view.yaw-a)<.146)
  }
 })
-test('independent USNO rise/set minutes for Jeongdongjin and Korean almanac landmarks',()=>{
- for(const [date,r,s] of [['2026-12-27','07:38','17:12'],['2027-01-01','07:39','17:15'],['2027-03-21','06:27','18:36'],['2027-06-21','05:02','19:49'],['2027-09-23','06:12','18:20']]){
-  const {rise,set}=events(Date.parse(date));assert.equal(eventLabel(rise),r);assert.equal(eventLabel(set),s)
+test('Homigot land hand and KASI year-end table (sea horizon, KST)',()=>{
+ // https://astro.kasi.re.kr/life/pageView/6 → 주요 명소 → 포항호미곶
+ assert.deepEqual(HOMIGOT,{latitude:36.0767677,longitude:129.5687222})
+ const ny=Date.parse('2026-12-31T15:00:00Z')
+ assert.equal(eventLabel(events(ny-1).set),'17:17')
+ assert.equal(eventLabel(events(ny).rise),'07:32')
+})
+test('USNO Homigot rise/set minutes across the seasons',()=>{
+ // https://aa.usno.navy.mil/api/rstt/oneday?date=YYYY-MM-DD&coords=36.0767677,129.5687222&tz=9
+ for(const [date,r,s] of [
+  ['2026-12-27','07:31','17:14'],['2026-12-31','07:32','17:17'],['2027-01-01','07:32','17:18'],
+  ['2027-03-21','06:25','18:34'],['2027-06-21','05:05','19:42'],['2027-09-23','06:10','18:18'],['2027-12-22','07:29','17:11']
+ ]){
+  const {rise,set}=events(Date.parse(date+'T00:00:00+09:00'))
+  assert.deepEqual([eventLabel(rise),eventLabel(set)],[r,s],date)
  }
- assert.equal(eventLabel(events(Date.parse('2026-01-01')).rise),'07:39')
- assert(Math.abs(events(Date.parse('2025-12-31')).set-Date.parse('2025-12-31T17:14:00+09:00'))<60000)
+})
+test('USNO Sun centre: apparent altitude and true-north azimuth in degrees',()=>{
+ // https://aa.usno.navy.mil/data/AltAz · 36.0768 N, 129.5687 E · UTC+9 · 0.1° table
+ for(const [kstTime,alt,az] of [
+  ['2027-01-01T07:40',.9,119.4],['2027-01-01T12:00',30.6,173.3],['2027-01-01T17:00',2.5,239.1],
+  ['2027-06-21T06:00',9.2,67.6],['2027-06-21T12:20',77.3,176.4],['2027-06-21T19:00',6.8,294.2]
+ ]){
+  const sun=sunAt(Date.parse(kstTime+':00+09:00'))
+  assert(Math.abs(sun.apparent/DEG-alt)<.1,kstTime+' altitude')
+  assert(Math.abs((450+sun.yaw/DEG)%360-az)<.1,kstTime+' azimuth')
+ }
 })
 test('first and last contact, east-south-west orientation and continuous 1:1 daily motion',()=>{
  for(let i=0;i<366;i++){

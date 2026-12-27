@@ -1,6 +1,6 @@
 import * as T from 'three'
 import {swell} from './swell.js'
-import {RADIUS,JEONGDONGJIN,DEG} from './solar.js'
+import {RADIUS,HOMIGOT,DEG} from './solar.js'
 
 const SEA = -2.7
 
@@ -185,7 +185,7 @@ const skyFragment = /* glsl */ `
  // A sparse procedural star field, fixed on a sphere about the polar axis.
  // It turns with sidereal time; it is not intended as a star catalogue.
  float stars(vec3 d){
-  const float lat=${JEONGDONGJIN.latitude*DEG};
+  const float lat=${HOMIGOT.latitude*DEG};
   float m=d.y*cos(lat)+d.z*sin(lat),pole=d.y*sin(lat)-d.z*cos(lat);
   vec3 p=vec3(m*skyCycle.y-d.x*skyCycle.z,m*skyCycle.z+d.x*skyCycle.y,pole)*164.;
   vec3 cell=fract(floor(p)*vec3(.1031,.11369,.13787));

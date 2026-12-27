@@ -28,6 +28,9 @@ async function enter(p){
   await p.waitForFunction(()=>__homi.view.active&&__homi.view.third===false&&Math.abs(__homi.camera.fov-(innerWidth<innerHeight?36:21))<.01)
  }
  assert.equal(await p.locator('main').innerText(),'');assert.deepEqual(report.issues,[])
+ assert.match(await p.locator('header').innerText(),/^호미곶/)
+ assert.match(await p.locator('header').getAttribute('aria-label'),/호미곶 해맞이광장.*한국 표준시/)
+ assert.match(await p.locator('meta[name="description"]').getAttribute('content'),/호미곶 해맞이광장.*KST/)
 }
 async function sample(p,id,ms){
  if(ms!==undefined){await p.clock.setFixedTime(ms);await p.waitForFunction(t=>__homi.wallTime===t,ms)}
@@ -74,7 +77,8 @@ async function sample(p,id,ms){
   return {now:h.wallTime,clock:panel.querySelector('time').innerText,labels:panel.querySelector('span').innerText,
    fits:rect.left>=0&&rect.right<=innerWidth&&rect.bottom<innerHeight*.2,pose:{...h.p},valid:h.nav.valid(h.p.x,h.p.z),fov:h.camera.fov,
    sun:h.sun.toArray(),project:[x,b-y,diskRadius],size:[w,b],sunColor,skyColor,waterColor,
-   same:h.sun===sky.material.uniforms.sunlight.value&&h.sun===sea.material.uniforms.sunlight.value,
+   cycle:sky.material.uniforms.skyCycle.value.toArray(),rgb:key.color.toArray(),
+   same:h.sun===sky.material.uniforms.sunlight.value&&h.sun===sea.material.uniforms.sunlight.value&&key.color.equals(sky.material.uniforms.solarRGB.value),
    direction:key.position.clone().sub(key.target.position).normalize().dot(h.sun),direct:key.intensity,exposure:r.toneMappingExposure,
    phase:sea.material.uniforms.seconds.value,probe:h.scene.environment.pmremVersion,shadow:!!key.shadow.map,gl:gl.getError()}
   }
@@ -84,6 +88,8 @@ async function sample(p,id,ms){
  assert(row.fits&&row.valid&&row.same&&row.shadow&&row.direction>.9999999&&row.gl===0,JSON.stringify(row))
  assert(Math.hypot(row.sun[0]-s.x,row.sun[1]-s.y,row.sun[2]-s.z)<1e-9)
  assert.equal(row.phase,(row.now%2400000)/1000)
+ assert.equal(row.cycle[0],row.now%DAY/DAY)
+ assert(Math.hypot(row.cycle[1]-Math.cos(s.sidereal),row.cycle[2]-Math.sin(s.sidereal))<1e-9)
  if(ms!==undefined)assert.equal(ms,row.now)
  if(id)await p.screenshot({path:`${out}/${id}.jpg`,type:'jpeg',quality:96,scale:'css'})
  return {...row,azimuth:+((450+s.yaw/DEG)%360).toFixed(4),apparent:+(s.apparent/DEG).toFixed(5)}
@@ -134,7 +140,7 @@ try{
   await p.keyboard.down('e')
   await p.waitForFunction(y=>__homi.p.yaw>y+.04,dawn.pose.yaw,{timeout:3000})
   await p.keyboard.up('e')
-  await west(sunAt(year.set-600000).yaw);await p.waitForFunction(()=>__homi.camera.fov>53)
+  await west(sunAt(year.set-600000).yaw);await p.waitForFunction(f=>Math.abs(__homi.camera.fov-f)<1e-7,name==='phone'?64:54)
   const evening=await save('evening',year.set-600000),dusk=await save('dusk',year.set+300000)
   assert(evening.sun[0]<0&&evening.direct>0&&dusk.direct===0)
   await west(Math.PI);const square=await save('night-square',year.set+100*60000)
@@ -154,6 +160,14 @@ try{
   assert(june.sun[2]<0&&full.sun[2]>0&&june.pose.z>20)
   console.log(name,'sky/water, day vs night',noon.skyColor.rgb,noon.waterColor.rgb,night.skyColor.rgb,night.waterColor.rgb,'summer disc',june.sunColor.white,'contrast',june.sunColor.coreContrast)
   await p.close()
+ }
+ // The local calendar and DST may differ. The sky, ocean phase and light must not.
+ const [reference,...others]=report.profiles
+ for(const [id,a] of Object.entries(reference.measurements))for(const profile of others){
+  const b=profile.measurements[id]
+  for(const key of ['now','clock','labels','sun','cycle','rgb','phase','direct','exposure']){
+   assert.deepEqual(b[key],a[key],`${profile.timezoneId} ${id} ${key}`)
+  }
  }
  assert(report.requests.every(r=>r===url||r.startsWith(new URL('./coast.js?v=',url).href)),JSON.stringify(report.requests));assert.deepEqual(report.issues,[])
  report.passed=true

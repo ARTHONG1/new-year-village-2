@@ -1,9 +1,10 @@
-// Jeongdongjin Beach. KST is used only for calendar boundaries / labels.
-// All ephemeris calculations use absolute Unix milliseconds, not the host TZ.
-export const JEONGDONGJIN={latitude:37.690120,longitude:129.034412}
+// Homigot Sunrise Square, Pohang: land hand at the scene origin (WGS84).
+// https://www.openstreetmap.org/node/14408250753 — inside way 645627492.
+// Use absolute Unix milliseconds for the sky; KST only for dates and labels.
+export const HOMIGOT=Object.freeze({latitude:36.0767677,longitude:129.5687222})
 export const DEG=Math.PI/180, RADIUS=16/60*DEG, RISE=-50/60*DEG
 export const DAY=86400000
-const KST=9*3600000,phi=JEONGDONGJIN.latitude*DEG
+const KST=9*3600000,phi=HOMIGOT.latitude*DEG
 const {sin,cos,tan,atan2,asin,sqrt,floor}=Math, sp=sin(phi),cp=cos(phi)
 export const midnight=ms=>floor((ms+KST)/DAY)*DAY-KST
 const two=n=>String(n).padStart(2,'0')
@@ -26,12 +27,12 @@ function coordinates(ms,out){
  const epsilon=(23+(26+(21.448-t*(46.815+t*(.00059-.001813*t)))/60)/60+.00256*cos(omega))*DEG
  const v=tan(epsilon/2)**2
  const eq=v*sin(2*l)-2*e*sin(m)+4*e*v*sin(m)*cos(2*l)-.5*v*v*sin(4*l)-1.25*e*e*sin(2*m)
- const hour=((ms%DAY)/DAY*360+JEONGDONGJIN.longitude-180)*DEG+eq
+ const hour=((ms%DAY)/DAY*360+HOMIGOT.longitude-180)*DEG+eq
  const sd=sin(epsilon)*sin(lambda),cd=sqrt(1-sd*sd),meridian=cd*cos(hour)
  const altitude=asin(sp*sd+cp*meridian)
  if(out){
   out.yaw=atan2(sp*meridian-cp*sd,-cd*sin(hour))
-  out.sidereal=((280.46061837+360.98564736629*days+JEONGDONGJIN.longitude)%360)*DEG
+  out.sidereal=((280.46061837+360.98564736629*days+HOMIGOT.longitude)%360)*DEG
  }
  return altitude
 }
