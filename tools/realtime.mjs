@@ -22,7 +22,7 @@ function monitor(p){
 }
 async function enter(p){
  await p.goto(url);await p.waitForFunction(()=>window.__homi?.frames>8||document.querySelector('main').textContent.includes('WebGL'))
- if(await p.locator('#pick').count()){
+ if(await p.locator('#pick').isVisible()){
   await p.getByRole('button',{name:'남자'}).click()
   await p.getByRole('button',{name:'풍경 보기'}).click()
   await p.waitForFunction(()=>__homi.view.active&&__homi.view.third===false&&Math.abs(__homi.camera.fov-(innerWidth<innerHeight?36:21))<.01)
@@ -106,7 +106,7 @@ try{
  await live.waitForFunction(()=>+getComputedStyle(document.querySelector('small')).opacity<.01)
  report.real={elapsed,entry:await sample(live,'actual')}
  const before=report.real.entry;await live.reload();await live.waitForFunction(()=>window.__homi?.frames>5)
- if(await live.locator('#pick').count()){await live.getByRole('button',{name:'남자'}).click();await live.getByRole('button',{name:'풍경 보기'}).click()}
+ assert(await live.evaluate(()=>__homi.view.active&&!__homi.view.third),'restore the selected character and scenery view on reload')
  const after=await sample(live);assert(after.now>before.now&&after.now-before.now<30000);report.real.reload=after
  console.log('Real',before.clock,before.labels,elapsed);await live.close()
  for(const [name,width,height,timezoneId] of profiles){
@@ -155,11 +155,13 @@ try{
   await p.waitForFunction(n=>__homi.frames>n+4&&document.querySelector('main').textContent==='',f)
   const restored=await save('restored',year.rise+300000);assert(restored.direct>0&&restored.probe>next.probe);assert.deepEqual(restored.pose,next.pose)
   // Cold entry (not re-aimed in JS) at first light on the opposite solstice.
-  await p.clock.setFixedTime(summer.rise+240000);await enter(p)
-  const june=await save('summer',summer.rise+240000);assert(june.sunColor?.white>Math.PI*june.project[2]**2*.63&&june.sunColor.coreContrast>24)
+  await p.close()
+  const fresh=await browser.newPage({viewport:{width,height},deviceScaleFactor:mobile?3:1,hasTouch:mobile,isMobile:mobile,timezoneId})
+  monitor(fresh);await fresh.clock.setFixedTime(summer.rise+240000);await enter(fresh)
+  const june=measurements.summer=await sample(fresh,`${name}-summer`,summer.rise+240000);assert(june.sunColor?.white>Math.PI*june.project[2]**2*.63&&june.sunColor.coreContrast>24)
   assert(june.sun[2]<0&&full.sun[2]>0&&june.pose.z>20)
   console.log(name,'sky/water, day vs night',noon.skyColor.rgb,noon.waterColor.rgb,night.skyColor.rgb,night.waterColor.rgb,'summer disc',june.sunColor.white,'contrast',june.sunColor.coreContrast)
-  await p.close()
+  await fresh.close()
  }
  // The local calendar and DST may differ. The sky, ocean phase and light must not.
  const [reference,...others]=report.profiles
@@ -169,6 +171,6 @@ try{
    assert.deepEqual(b[key],a[key],`${profile.timezoneId} ${id} ${key}`)
   }
  }
- assert(report.requests.every(r=>r===url||r.startsWith(new URL('./coast.js?v=',url).href)),JSON.stringify(report.requests));assert.deepEqual(report.issues,[])
+ assert(report.requests.every(r=>r===url||r.startsWith(new URL('./coast-',url).href)),JSON.stringify(report.requests));assert.deepEqual(report.issues,[])
  report.passed=true
 }finally{await browser.close();writeFileSync(`${out}/realtime.json`,JSON.stringify(report,null,2))}

@@ -5,7 +5,8 @@
   "scripts": {
     "build": "node tools/build.mjs",
     "bake": "\"$HOME/Library/VibeCoding/AgentTools/procedural-3d/.venv/bin/python\" tools/bake.py",
-    "test": "node --test tools/test.mjs tools/room.test.mjs tools/avatar.test.mjs tools/quality.test.mjs && node tools/geometry.mjs && node tools/layout.mjs",
+    "test": "node --test tools/test.mjs tools/room.test.mjs tools/avatar.test.mjs tools/wearable.test.mjs tools/quality.test.mjs && node tools/geometry.mjs && node tools/layout.mjs",
+    "test:workshop": "node tools/loom.mjs",
     "review": "npm run build && node tools/review.mjs",
     "dev": "python3 -m http.server 5192 --bind 127.0.0.1",
     "square": "npx wrangler@4.157.0 dev --local --config server/wrangler.toml --ip 127.0.0.1 --port 8787"

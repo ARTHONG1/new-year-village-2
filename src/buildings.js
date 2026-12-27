@@ -281,7 +281,7 @@ export function* neighbourhoods(scene, block, lighting = {}, low = false) {
       g.computeBoundingSphere()
       const mesh = new T.Mesh(g, material)
       mesh.name = name
-      mesh.castShadow = material !== lettering
+      mesh.castShadow = !lettering || material.map !== lettering.map // Flush atlas paint.
       mesh.receiveShadow = true
       mesh.matrixAutoUpdate = false
       // Keep fine ironwork and returns at the tail of this same draw. Use
@@ -377,7 +377,7 @@ export function* neighbourhoods(scene, block, lighting = {}, low = false) {
       [p[0]+i*u.x+j*v.x,p[1]+i*u.y+j*v.y,p[2]+i*u.z+j*v.z])
     prism(cap(a), cap(b), color, material)
   }
-  function label(text, x, y, z, w, h, color = white) {
+  function label(text, x, y, z, w, h, color = white, inlay = 0) {
     if (!ctx) return
     const slot = cells.get(text) ?? cells.size
     const l = (slot % 4) * 512, t = Math.floor(slot / 4) * 128
@@ -391,7 +391,9 @@ export function* neighbourhoods(scene, block, lighting = {}, low = false) {
       lettering.map.needsUpdate = true
     }
     const a = (l+5)/2048, b = (l+507)/2048, v = 1-(t+124)/1024, u = 1-(t+4)/1024
-    panel(x,y,z,w,h,color,lettering,[a,v,b,v,b,u,a,u])
+    const ink = inlay ? lettering.clone() : lettering
+    if (inlay) ink.emissive.setHex(inlay)
+    panel(x,y,z,w,h,color,ink,[a,v,b,v,b,u,a,u])
   }
   // Radius arguments are measured to the flat, not the corner.
   function drum(x, z, n, y0, y1, r0, r1, color, material = solid, cap = true, bay = null) {
@@ -846,6 +848,29 @@ export function* neighbourhoods(scene, block, lighting = {}, low = false) {
     box(0,3.65,f+.147,w-.29,1.04,.31,color)
     label(shops[id],0,3.68,f+.315,Math.min(w*.91,shops[id].length*1.08),1.04)
     box(0,4.211,f+.18,w-.09,.081,.51,silver,alloy)
+    if (id===2) {
+      // Below the awning lip, between the existing door jambs. The rail and
+      // silk stay inside the existing wall clearance; no new footprint.
+      const front = new T.Group()
+      front.name = '복주머니 공방'
+      front.position.set(x+f*s,0,z+f*c)
+      front.rotation.y = yaw
+      group.add(front)
+      box(0,2.276,f+.157,width/2+.07,.05,.076,0xb47839,alloy)
+      box(0,2.02,f+.123,2.46,.46,.11,0x492625)
+      panel(0,2.02,f+.181,2.414,.424,0xe3af5b,alloy)
+      panel(0,2.02,f+.184,2.384,.394,0x652032)
+      // Leave the outer ends ornamental: in portrait the middle 1.6 m
+      // is in view even from the first-person approach point 3 m away.
+      for (const dx of [-.97,.97]) {
+        const diamond = (r,d,t) => patch([[dx-r,2.02,f+d],[dx,2.02-r,f+d],
+          [dx+r,2.02,f+d],[dx,2.02+r,f+d]],t)
+        diamond(.121,.187,0xe3af5b)
+        diamond(.092,.19,0x652032)
+        diamond(.048,.193,0x9ad0ad)
+      }
+      label(front.name,0,2.02,f+.189,1.54,.376,0xffeecb,0x845b32)
+    }
     for(const side of [-1,1]) {
       box(side*(w/2-.26),1.52,f+.1,.39,3.04,.27,zinc)
       box(side*(w/2-.113),h*.5,f+.264,.092,h-.27,.11,silver,alloy)

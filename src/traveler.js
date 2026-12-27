@@ -480,6 +480,11 @@ export function traveler(style=0,detail=2){
   }
  }
 
+ // Opposite the norigae. This socket follows the torso, not a leg, and
+ // never enters the suit's shared skin indices or inverse bind matrices.
+ const waist=new T.Object3D();waist.name='waist';waist.position.set(.111,.648,-.275)
+ body.add(waist)
+
  // A high, double-wrapped snood and a separate fringed end for swaying.
  if(!near)coat.loft([[776,146,138],[804,209,192],[884,209,194],[919,124,113]],muffler,round)
  else for(const layer of [0,1]){
@@ -552,5 +557,5 @@ export function traveler(style=0,detail=2){
   }
  }
  finish()
- return {body,head,arms,legs,boots,eyes,scarf}
+ return {body,head,arms,legs,boots,eyes,scarf,waist}
 }

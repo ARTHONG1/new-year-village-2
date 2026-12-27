@@ -13,6 +13,8 @@ import {gull} from './gull.js'
 import {fitting} from './avatar.js'
 import {social} from './social.js'
 import {adaptive} from './quality.js'
+import {entry as incoming,gifts,unavailable} from './gifts.js'
+const transfer=incoming()
 const canvas=document.querySelector('canvas'),message=document.querySelector('main')
 const coarse=matchMedia('(pointer: coarse)').matches
 const low=coarse||navigator.hardwareConcurrency<=4||navigator.deviceMemory<=4
@@ -47,7 +49,7 @@ function run(){
  const entry=nav.valid(spot.x,spot.z)?spot:start
  Object.assign(p,entry)
  const view=fitting(scene,walker,entry),square=social(scene,walker,view,low)
- for(const button of document.querySelectorAll('[data-style]'))button.onclick=()=>square.enter(Number(button.dataset.style))
+ let crafting=false
  const mirror=mirrorPass(renderer,scene,camera,update.sea,low)
  const probe=skyProbe(renderer,scene,update.sky,low,update.sea)
  const budget=adaptive(low)
@@ -60,6 +62,7 @@ function run(){
   if(fov!==camera.fov){camera.fov=fov;camera.updateProjectionMatrix()}
  }
  function resize(){
+  if(crafting)return
   const w=innerWidth,h=innerHeight;if(!w||!h)return
   camera.aspect=w/h;const portrait=T.MathUtils.smoothstep(1.2-w/h,0,.65)
   lens=21+15*portrait;walking=54+10*portrait;project();camera.updateProjectionMatrix()
@@ -71,8 +74,12 @@ function run(){
  document.addEventListener('visibilitychange',resume);addEventListener('pageshow',resume)
  canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();paused=true;walker.clear();message.textContent='그래픽 연결을 복구하는 중입니다.'})
  canvas.addEventListener('webglcontextrestored',()=>{mirror.reset();resize();warmAfter=frames+1;paused=false;resume();message.textContent=''})
+ const giftTick=gifts({walker,view,square,renderer,scene,camera,low,transfer,getWide:()=>wide,setWide:v=>wide=v,
+  pause(){crafting=true;renderer.setAnimationLoop(null)},
+  resume(){crafting=false;resize();resume();renderer.setAnimationLoop(frame)}
+ })
  function frame(now){
-  if(paused||document.hidden)return
+  if(crafting||paused||document.hidden)return
   // Only movement is integrated and clamped. Every rendered frame samples
   // UTC again, even after sleep, throttling, a clock correction or GL loss.
   const ms=Date.now(),resync=!previous||Math.abs(ms-wallTime)>1500
@@ -85,7 +92,7 @@ function run(){
   if(walker.moved&&wide<1)wide=Math.min(1,wide+dt/.88)
   project();light.update(ms,t,scale,resync)
   view.follow(camera,light.sun,dt,now/1000);camera.updateMatrixWorld()
-  square.tick(camera,light.sun,dt,now,scale)
+  square.tick(camera,light.sun,dt,now,scale);giftTick(dt,t,now)
   update(t,camera,scale);land(t,camera,scale);bird(t)
   probe(ms,resync,scale);mirror(now,scale);renderer.render(scene,camera)
   if(!frames){message.textContent='';document.body.classList.add('ready');document.querySelector('small').textContent=coarse?'왼쪽 패드로 이동 · 화면을 밀어 둘러보기':'W A S D 또는 방향키로 걷기　·　드래그로 둘러보기'}
@@ -116,6 +123,6 @@ function run(){
   }
  }
  if(navigator.webdriver)window.__homi={p,nav,view,square,renderer,scene,camera,walker,sun:light.sun,get wallTime(){return wallTime},get frames(){return frames},get complete(){return complete},get quality(){return scale},review(fov,t){manualLens=fov;manualTime=t;project()}}
- renderer.setAnimationLoop(frame)
+ if(!crafting)renderer.setAnimationLoop(frame)
 }
-try{run()}catch(e){console.error(e);message.textContent='3D 장면을 열지 못했습니다. WebGL 2와 하드웨어 가속이 켜진 브라우저에서 다시 열어 주세요.'}
+try{run()}catch(e){console.error(e);message.textContent='3D 장면을 열지 못했습니다. WebGL 2와 하드웨어 가속이 켜진 브라우저에서 다시 열어 주세요.';unavailable(message)}

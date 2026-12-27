@@ -1,10 +1,11 @@
 import * as T from 'three'
 import {traveler} from './traveler.js'
 import {road,distance,piers,decks} from './plan.js'
-import {angle} from './together.js'
+import {angle,wearId} from './together.js'
+import {wearable} from './wearable.js'
 
 const {PI,sin,cos,abs,atan,tan,hypot,exp}=Math, {clamp,smoothstep}=T.MathUtils
-const patterns=new Map()
+const patterns=new Map(),views=new WeakMap()
 function pattern(style,tier){
  const key=style*3+tier
  if(!patterns.has(key))patterns.set(key,traveler(style,tier).body)
@@ -17,7 +18,7 @@ export function model(style,tier){
  const suit=find('winter suit'),rest=suit.skeleton
  suit.skeleton=new T.Skeleton(rest.bones.map(b=>find(b.name)),rest.boneInverses)
  body.updateMatrixWorld(true)
- return {body,head:find('head'),eyes:pair('eye'),arms:pair('arm'),legs:pair('leg'),boots:pair('boot'),scarf:find('scarf'),suit}
+ return {body,head:find('head'),eyes:pair('eye'),arms:pair('arm'),legs:pair('leg'),boots:pair('boot'),scarf:find('scarf'),waist:find('waist'),suit}
 }
 // A planted heel follows the travelled distance rather than the render rate.
 // Wind, breathing, eye blinks and gestures use independent phases.
@@ -105,7 +106,13 @@ export function actor(scene,style,tier){
  const distant=new T.Mesh(flat,shade);distant.scale.set(1.04,1,.78);distant.position.y=.026
  root.name='Winter walker'
  scene.add(root,shadow);root.add(tier?patch:distant,rig.body)
- let level=tier,cycle=0,pace=0,gesture=-1,when=0
+ let level=tier,cycle=0,pace=0,gesture=-1,when=0,pouch,removed=false
+ function wear(id){
+  if(removed||!wearId(id)||id===(pouch?.id??0))return
+  if(!id){pouch.release();pouch=undefined;return}
+  pouch??=wearable(scene,root,rig.waist,views.get(scene))
+  pouch.set(id)
+ }
  function detail(n){
   if(level===n)return
   // All cuts use identical bind positions and joint order. Reuse the live
@@ -114,15 +121,22 @@ export function actor(scene,style,tier){
   if(level===0||n===0){root.remove(level?patch:distant);root.add(n?patch:distant)}
   level=n
  }
- return {root,style,detail,say(action,at){gesture=action;when=at},get action(){return gesture},get level(){return level},
+ return {root,style,detail,wear,get worn(){return pouch?.id??0},
+  say(action,at){gesture=action;when=at},get action(){return gesture},get level(){return level},
   hide(){root.visible=shadow.visible=false},
-  remove(){scene.remove(root,shadow);patch.geometry.dispose();rig.suit.skeleton.dispose()},
+  remove(){
+   if(removed)return
+   wear(0);removed=true
+   if(views.get(scene)?.root===root)views.delete(scene)
+   scene.remove(root,shadow);patch.geometry.dispose();rig.suit.skeleton.dispose()
+  },
   draw(x,z,yaw,dt,t,dist,sun,offset=0,look=0){
    const speed=dt>0&&dist<1?dist/dt:0
    pace+=(Math.min(1,speed*.29)-pace)*(1-exp(-dt*14));cycle+=Math.min(.85,dist)*radiansPerMetre
    if(t-when>2.02)gesture=-1
    root.visible=true;root.position.set(x,floor(x,z),z);root.rotation.y=PI/2-yaw
    animate(rig,t+offset,cycle,pace,gesture,t-when,look)
+   pouch?.update(level,cycle,pace,dist,dt,t)
    if(level>0)pool.update(rig)
    shadow.visible=sun.y>.003
    if(shadow.visible){
@@ -147,17 +161,26 @@ export function fitting(scene,walker,entry){
  const p=walker.p
  let home,heading=p.yaw,third=true,reach=0,footX=p.x,footZ=p.z,snap=true
  const toggle=document.querySelector('#view')
- toggle.onclick=()=>{
-  if(!home)return
-  third=!third;snap=true
+ function setView(value){
+  third=value;snap=true
+  if(!third){reach=0;home?.hide()}
   toggle.querySelector('span').textContent=third?'풍경':'3인칭'
   toggle.setAttribute('aria-label',third?'풍경 보기':'3인칭으로 돌아가기')
+ }
+ toggle.onclick=()=>{if(home)setView(!third)}
+ function restore({heading:direction,third:behind}){
+  // The walker has already resolved the saved spot against today's map.
+  // A correction, even a small one, must not look like a new stride.
+  footX=p.x;footZ=p.z
+  heading=angle(Number.isFinite(direction)?direction:p.yaw)
+  setView(behind!==false)
  }
  function enter(i){
   if(home)return
   // The selected rig is already on the GPU. Keep its bone texture and
   // contact buffers live across the camera cut instead of re-uploading both.
   home=pair[i];pair[1-i].remove();pair.length=0
+  views.set(scene,{root:home.root,nav:walker.nav})
   for(const button of choices)button.onpointerenter=button.onfocus=button.onpointerleave=button.onblur=null
   walker.enable();document.body.classList.add('inside')
   document.querySelector('#pick').hidden=true
@@ -196,5 +219,5 @@ export function fitting(scene,walker,entry){
   if(arm>1.42)home.draw(p.x,p.z,heading,dt,t,dist,sun,0,clamp(angle(heading-p.yaw),-.47,.47)*.72)
   else home.hide()
  }
- return {enter,follow,toggle,get home(){return home},get heading(){return angle(heading)},get third(){return third},get reach(){return reach},get active(){return !!home}}
+ return {enter,follow,toggle,restore,get home(){return home},get heading(){return angle(heading)},get third(){return third},get reach(){return reach},get active(){return !!home}}
 }

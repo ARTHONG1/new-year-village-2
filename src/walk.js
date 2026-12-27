@@ -47,5 +47,9 @@ export function walk(canvas,nav){
   if(f||r)moved=true
   nav.move(p,vx*dt,vz*dt)
  }
- return {p,nav,advance,clear,enable(){clear();active=true},get zoom(){return zoom},get moved(){return moved}}
+ return {p,nav,advance,clear,disable(){
+  active=false
+  for(const pt of [eye,pad,pinch])if(pt&&canvas.hasPointerCapture(pt.id))canvas.releasePointerCapture(pt.id)
+  clear()
+ },restore(state){zoom=state.zoom;moved=state.moved},enable(){clear();active=true},get zoom(){return zoom},get moved(){return moved}}
 }

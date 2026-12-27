@@ -1,14 +1,21 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {Square} from '../server/room.js'
-import worker from '../server/worker.js'
-import {distance,capacity,channel} from '../src/together.js'
-import {start} from '../src/plan.js'
-function guest(square,{token='',style=0,x=start.x,z=start.z,now=50000}={}){
+import worker,{Coast} from '../server/worker.js'
+import {distance,capacity,channel,channelV2,maxSockets,wearLease,wearId} from '../src/together.js'
+import {Scene,PerspectiveCamera} from 'three'
+import {social} from '../src/social.js'
+import {navigation,start} from '../src/plan.js'
+function attach(square,version=1,now=50000){
  const ws={packets:[],serializeAttachment(a){this.data=structuredClone(a)},deserializeAttachment(){return structuredClone(this.data)},send(s){this.packets.push(JSON.parse(s))},close(code){this.closed=code},post(a,t=now+500){square.receive(ws,JSON.stringify(a),t)}}
- square.accept(ws,now);ws.post(['hi',style,x,z,start.yaw,token],now)
- return ws
+ square.accept(ws,now,version);return ws
 }
+function guest(square,{token='',style=0,x=start.x,z=start.z,now=50000,version=1}={}){
+ const ws=attach(square,version,now),hello=['hi',style,x,z,start.yaw]
+ if(version===1)hello.push(token)
+ ws.post(hello,now);return ws
+}
+const modern=(square,now)=>guest(square,{version:2,now})
 
 test('numbers are unique, with non-overlapping positions and a hard room boundary',()=>{
  const r=new Square(),all=Array.from({length:capacity+1},(_,i)=>guest(r,{style:i%2})),names=new Set()
@@ -65,4 +72,301 @@ test('server limits origin, path and WebSocket upgrade',()=>{
  for(const [host,origin,path,status] of [['app.example','http://localhost:5192',channel,403],['app.example','https://arthong1.github.io',channel,426],['127.0.0.1','http://localhost:5192',channel,426],['app.example','https://arthong1.github.io','/legacy',404]]){
   assert.equal(worker.fetch(new Request(`https://${host}${path}`,{headers:{Origin:origin}}),{}).status,status)
  }
+})
+
+
+test('both upgrades use one allocator; path selects version, not a client field',()=>{
+ const origin='https://arthong1.github.io',headers={Origin:origin,Upgrade:'websocket'}
+ const req=(path,h=headers)=>new Request('https://app.example'+path,{headers:h})
+ const routed=[]
+ const env={SQUARE:{getByName(name){return {fetch(r){routed.push([name,new URL(r.url).pathname])}}}}}
+ for(const path of [channel,channelV2]){
+  worker.fetch(req(path),env)
+  assert.equal(worker.fetch(req(path+'?version=2'),env).status,404)
+  assert.equal(worker.fetch(req(path+'/'),env).status,404)
+  assert.equal(worker.fetch(req(path,{Origin:origin}),env).status,426)
+  assert.equal(worker.fetch(req(path,{...headers,Origin:'https://unrelated.example'}),env).status,403)
+ }
+ assert.deepEqual(routed,[['homigot-v1','/v1/coast'],['homigot-v1','/v2/coast']])
+ const coast=new Coast({getWebSockets:()=>[]}),now=Date.now()
+ for(let i=0;i<maxSockets;i++)attach(coast.square,1+i%2,now)
+ assert.equal(coast.fetch(req(channelV2)).status,503)
+ assert.equal(coast.fetch(req(channel)).status,503)
+})
+
+test('v2 has no credential or recent entry; v1 and v2 still move and greet together',()=>{
+ const r=new Square(),a=modern(r),b=guest(r),id=a.data.name
+ assert.equal(a.packets[0].length,4);assert.deepEqual(a.packets[1],['cap',1])
+ assert.equal(b.packets[0].length,5);assert.equal(b.packets[0][2][0].length,5)
+ assert.equal(a.data.room,b.data.room);assert(!('token' in a.data))
+ assert.deepEqual(a.packets.at(-1),['+',b.packets[0][1]])
+ a.post(['w',354]);assert.deepEqual(a.packets.at(-1),['wa',354]);assert.equal(b.packets.length,1)
+ a.post(['m',start.x-.25,start.z,.3]);assert.equal(b.packets.at(-1)[0],'m');assert.equal(b.packets.at(-1).length,5)
+ a.post(['m',0,0,0]);assert.deepEqual(a.packets.at(-1),['c',start.x-.25,start.z])
+ b.post(['g',1,0]);assert.deepEqual(a.packets.at(-1),['g',b.data.name,1])
+ a.post(['g',2,b.data.name]);assert.deepEqual(b.packets.at(-1),['g',id,2])
+ r.leave(a,51000);assert.deepEqual(b.packets.at(-1),['-',id]);assert.equal(r.recent.size,0)
+ r.leave(b,51000);assert.equal(r.recent.size,1)
+})
+
+test('same-room v2 fan-out, ordered withdrawal and late snapshots at capacity',()=>{
+ const r=new Square(),a=modern(r),id=a.data.name
+ a.post(['w',1352]);const legacy=guest(r,{now:51000})
+ const peers=Array.from({length:capacity-2},()=>modern(r,52000)),far=modern(r,52000)
+ for(const peer of peers){
+  assert.deepEqual(peer.packets[2],['ws',id,1352,44]);assert(peer.packets[0][2].every(v=>v.length===5))
+ }
+ assert.equal(far.data.room,2);assert.equal(far.packets.length,2)
+ const order=[]
+ for(const ws of [a,...peers]){
+  const send=ws.send.bind(ws)
+  ws.send=text=>{send(text);order.push(ws.packets.at(-1))}
+ }
+ a.post(['w',0],52000)
+ assert.equal(order.length,peers.length+1);assert.deepEqual(order.pop(),['wa',0])
+ for(const packet of order)assert.deepEqual(packet,['w',id,0])
+ assert.equal(a.data.worn,0);assert.equal(a.data.until,0)
+ a.post(['w',1],53000);assert.deepEqual(peers[0].packets.at(-1),['w',id,1])
+ assert(legacy.packets.every(([kind])=>kind==='s'||kind==='+'));assert.equal(far.packets.length,2)
+ r.leave(a,54000);assert.deepEqual(peers[0].packets.at(-1),['-',id])
+ assert.equal(modern(r,54000).packets.length,2)
+})
+
+test('renewals survive hibernation, pings do not extend wear, next event expires it',()=>{
+ const r=new Square(),a=modern(r),b=modern(r),old=guest(r),id=a.data.name
+ delete old.data.version // hibernated before v2 existed
+ a.post(['w',354],51000);assert.equal(a.data.until,96000)
+ a.post(['w',354],71000);assert.equal(a.data.until,116000);assert.equal(wearLease,45000)
+ const h=new Square([a,b,old],72000)
+ assert.equal(h.live.get(old).version,1);assert(!('token' in h.live.get(a)))
+ const c=modern(h,74000);assert.deepEqual(c.packets[2],['ws',id,354,42])
+ for(const ws of [a,b,old,c])h.receive(ws,'["p"]',90000)
+ assert.deepEqual(modern(h,115999).packets[2],['ws',id,354,1])
+ h.receive(b,JSON.stringify(['m',b.data.x,b.data.z,0]),116000)
+ assert.deepEqual(b.packets.at(-1),['w',id,0]);assert.equal(a.data.worn,0)
+ assert.equal(modern(h,116000).packets.length,2)
+ assert(old.packets.every(([k])=>!['w','ws','wa','cap'].includes(k)))
+})
+
+test('invalid or expired attached wear is not restored',()=>{
+ for(const fields of [{worn:'1'},{worn:1353},{worn:0},{until:1e12},{until:NaN},{token:'unused'},
+    {seen:95000,until:140000},{until:81000}]){
+  const a=modern(new Square());a.post(['w',1],51000);a.post(['p'],80000);Object.assign(a.data,fields)
+  const h=new Square([a],81000)
+  assert.equal(modern(h,81000).packets.length,2);assert.equal(a.data.worn,0);assert(!('token' in a.data))
+ }
+ for(const data of ['bad',[],{version:null},{version:3},{room:0},{name:1234},{style:2},{x:Infinity}]){
+  const a=modern(new Square());a.data=typeof data!=='object'||Array.isArray(data)?data:{...a.data,...data}
+  assert.equal(new Square([a],51000).live.size,0);assert.equal(a.closed,1008)
+ }
+})
+
+test('all 1,352 ids, positive fan-out limit, immediate withdrawal and total rate limit',()=>{
+ const r=new Square(),a=modern(r),b=modern(r),id=a.data.name
+ for(let n=1;n<=1352;n++){
+  const now=50000+n*1000
+  if(n%20===0)b.post(['p'],now)
+  a.post(['w',n],now);assert.deepEqual(b.packets.at(-1),['w',id,n]);assert.deepEqual(a.packets.at(-1),['wa',n])
+ }
+ const now=1402001,count=b.packets.length
+ a.post(['w',1],now);assert.equal(b.packets.length,count);assert.equal(a.data.worn,1352)
+ a.post(['w',0],now);assert.deepEqual(b.packets.at(-1),['w',id,0]);assert.deepEqual(a.packets.at(-1),['wa',0])
+ a.post(['w',1],now);assert.equal(b.packets.length,count+1)
+ for(let n=0;n<20;n++)a.post(['w',n],now+1000)
+ assert.equal(a.closed,1008);assert.deepEqual(b.packets.at(-1),['-',id]);assert.equal(r.recent.size,0)
+})
+
+const invalidWear=[-1,1353,1.5,Infinity,NaN,null,'354',true,{},[354],{silk:2,mark:21,tint:1}]
+test('reject wrong path hellos, pre-join wear, private data, extra fields and spoofed ids',()=>{
+ const r=new Square(),hi=['hi',0,start.x,start.z,start.yaw]
+ for(const [version,packet] of [[1,hi],[2,[...hi,'']],[2,[...hi,'private']],[2,['w',1]],[2,['hi',0,start.x,start.z,4]]]){
+  const ws=attach(r,version);ws.post(packet);assert.equal(ws.closed,1008);assert.equal(ws.packets.length,0)
+ }
+ const legacy=guest(r);legacy.post(['w',354]);assert.equal(legacy.closed,1008)
+ const observer=modern(r)
+ for(const v of invalidWear)assert.equal(wearId(v),false)
+ for(const pkt of [...invalidWear.map(v=>['w',v]),['w'],['w',12345,354],['w',354,'private'],['wa',354],['ws',12345,354,10],['g',1,1],['g',2,0],['m',0,'private',0],['p','private'],['ic'],hi]){
+  const ws=modern(r),id=ws.data.name,n=observer.packets.length
+  ws.post(pkt);assert.equal(ws.closed,1008);assert.deepEqual(observer.packets.slice(n),[['-',id]])
+ }
+ const binary=modern(r);r.receive(binary,new ArrayBuffer(1),51000);assert.equal(binary.closed,1008)
+})
+
+// The real social entry point, without rendering or opening a network port.
+// The clock and one-shot alarms can advance independently of tick/maintain.
+const self=[12345,0,start.x,start.z,start.yaw],peer=[54321,1,77,-20,.2]
+function client(t,url='http://127.0.0.1:5192/?unused=private#h1.221z'){
+ const sockets=[],events={},alarms=new Map(),calls=[]
+ let now=0,serial=0
+ const element=()=>({append(){},remove(){},hidden:true,style:{}})
+ const ui=Object.fromEntries(['online','name','labels','wave','bow','reply'].map(k=>[k,element()]))
+ const body={classList:{contains:key=>key==='crafting'?body.paused:key==='choosing'&&body.choosing}},on=(key,fn)=>{events[key]=fn}
+ const doc={body,createElement:element,getElementById:key=>ui[key],addEventListener:on,hidden:false}
+ class Socket {
+  constructor(url){this.url=url;this.readyState=0;this.packets=[];sockets.push(this)}
+  open(){this.readyState=1;this.onopen()}
+  send(text){this.packets.push(JSON.parse(text))}
+  message(packet){this.onmessage({data:JSON.stringify(packet)})}
+  close(){this.readyState=3}
+ }
+ const mocks={location:new URL(url),document:doc,addEventListener:on,WebSocket:Socket,navigator:{onLine:true},
+  performance:{now:()=>now},clearTimeout:id=>alarms.delete(id),
+  setTimeout(fn,delay){alarms.set(++serial,{fn,at:now+delay});return serial}}
+ for(const [key,value] of Object.entries(mocks)){
+  const prior=Object.getOwnPropertyDescriptor(globalThis,key)
+  Object.defineProperty(globalThis,key,{value,configurable:true})
+  t.after(()=>{if(prior)Object.defineProperty(globalThis,key,prior);else delete globalThis[key]})
+ }
+ const walker={p:{...start},nav:navigation()},view={enter(){},heading:start.yaw,toggle:{click:()=>calls.push('view')},
+  home:{root:{visible:false},say:id=>calls.push(id),wear:()=>assert.fail('social changed local wear')}}
+ const s=social(new Scene(),walker,view,false)
+ assert.equal(sockets.length,0);assert.equal(s.canShare,false);s.enter(0)
+ return {s,sockets,doc,events,ui,walker,alarms,calls,
+  welcome(peers=[]){const ws=sockets.at(-1);ws.open();ws.message(['s',self,peers,1]);ws.message(['cap',1]);return ws},
+  at(time){now=time;s.maintain(time)},
+  alarm(time){now=time;for(const [id,a] of [...alarms])if(a.at<=time){alarms.delete(id);a.fn()}},
+  tick(time){now=time;s.tick(new PerspectiveCamera(),null,.016,now)}
+ }
+}
+
+test('client and Square round trip: late snapshot, consent, renewal, revoke and private rejoin',t=>{
+ const c=client(t),{s,sockets}=c,r=new Square(),b=modern(r),legacy=guest(r)
+ b.post(['w',1],50000)
+ const ws=sockets[0],a=attach(r,2),up=()=>{
+  for(const pkt of ws.packets.splice(0))a.post(pkt,50000+performance.now())
+ }
+ const down=()=>{for(const pkt of a.packets.splice(0))ws.message(pkt)}
+ ws.open();up();ws.message(a.packets.shift())
+ const remote=s.others.get(b.data.name);down()
+ assert(s.canShare);assert.equal(s.own,a.data.name);assert.equal(s.shared,0)
+ assert.equal(remote.worn,1);assert.equal(remote.actor.worn,1)
+ assert(s.publish(354));up();assert.deepEqual(b.packets.at(-1),['w',s.own,354]);assert(!s.shared)
+ c.at(400);down();assert.equal(s.shared,354)
+ c.at(20000);up();down();assert.equal(a.data.until,115000);assert.equal(s.shared,354)
+ assert(s.publish(0));up();assert.deepEqual(b.packets.at(-1),['w',s.own,0]);assert(s.withdrawing)
+ down();assert(!s.withdrawing);assert(!s.shared);assert(!a.data.worn)
+ b.post(['w',0],70000);down();assert.equal(remote.worn,0);assert.equal(remote.actor.worn,0)
+ c.at(21000);s.publish(1352);up();down();assert.equal(s.shared,1352)
+ c.doc.hidden=true;c.events.visibilitychange();up();assert.equal(a.data.worn,0);assert(!s.shared)
+ r.leave(a,71000);assert(!r.recent.size);assert(!s.others.size)
+ c.doc.hidden=false;c.events.visibilitychange();const fresh=sockets.at(-1),next=attach(r,2,71000)
+ fresh.open();next.post(fresh.packets[0],71000);for(const pkt of next.packets)fresh.message(pkt)
+ assert(s.ready);assert(s.canShare);assert(!s.shared);assert(!s.pending);assert(!next.data.worn)
+ assert(legacy.packets.every(([k])=>!['cap','w','wa','ws'].includes(k)))
+})
+
+test('client sends no wear without capability and consent; ACK, renewal and revoke are ordered',t=>{
+ const c=client(t),{s,sockets}=c,ws=sockets[0]
+ assert.equal(ws.url,'ws://127.0.0.1:8787/v2/coast');ws.open()
+ assert.deepEqual(ws.packets,[['hi',0,start.x,start.z,start.yaw]])
+ ws.message(['cap',1]);ws.message(['s',self,[],1]);assert(s.ready);assert(!s.canShare);assert(!s.publish(354))
+ ws.message(['cap',1,'private']);assert(!s.canShare);ws.message(['cap',1]);assert(s.canShare)
+ for(const n of invalidWear)assert.equal(s.publish(n),false)
+ assert.equal(ws.packets.length,1);assert(s.publish(354));assert.deepEqual(ws.packets.at(-1),['w',354])
+ for(const packet of [['wa',1],['wa','354'],['wa',354,1],['wa',0]])ws.message(packet)
+ assert(s.pending);assert.equal(s.shared,0);ws.message(['wa',354]);assert.equal(s.shared,354);assert(!s.pending)
+ c.at(19999);ws.message(['p']);assert.equal(ws.packets.filter(p=>p[0]==='w').length,1)
+ c.at(20000);assert.deepEqual(ws.packets.at(-1),['w',354]);assert(s.pending)
+ assert(s.publish(0));assert.deepEqual(ws.packets.at(-1),['w',0]);assert.equal(s.shared,0);assert(!s.pending)
+ assert(s.withdrawing);ws.message(['wa',354]);assert.equal(s.shared,0);assert(s.withdrawing)
+ ws.message(['wa',0]);assert(!s.withdrawing);c.at(41000)
+ assert.deepEqual(ws.packets.filter(p=>p[0]==='w'),[['w',354],['w',354],['w',0]])
+})
+
+test('queued choices collapse to the last consent; withdrawal beats an outstanding ACK',t=>{
+ const c=client(t),ws=c.welcome(),{s}=c
+ assert(s.publish(1));assert(s.publish(2));assert(s.publish(1352));assert(s.pending)
+ ws.message(['wa',1]);assert.equal(s.shared,0);assert(s.withdrawing)
+ ws.message(['wa',0]);assert(!s.withdrawing);c.at(999)
+ assert.deepEqual(ws.packets.slice(1),[['w',1],['w',0]])
+ c.at(1000);assert.deepEqual(ws.packets.at(-1),['w',1352]);ws.message(['wa',1352]);assert.equal(s.shared,1352)
+ assert(s.publish(1));assert(s.publish(0));ws.message(['wa',0]);c.at(3000)
+ assert.deepEqual(ws.packets.slice(3),[['w',1352],['w',0]]);assert(!s.pending);assert.equal(s.shared,0)
+})
+
+test('a replacement welcome clears the old room instead of transferring public consent',t=>{
+ const c=client(t),ws=c.welcome([peer]),{s}=c,o=s.others.get(peer[0])
+ ws.message(['w',peer[0],1352]);assert.equal(o.actor.worn,1352)
+ s.publish(1);ws.message(['wa',1]);assert.equal(s.shared,1)
+ ws.message(['s',self,[],2]);assert(!s.ready);assert.equal(o.actor.worn,0);assert.equal(s.others.size,0)
+ assert(!s.shared);assert(!s.pending);assert(!s.canShare);assert.equal(c.alarms.size,0)
+})
+
+test('remote wear validates known peers and expires off-screen without any render loop',t=>{
+ const c=client(t),ws=c.welcome([peer]),{s}=c,id=peer[0],o=s.others.get(id),changes=[]
+ o.actor.wear=value=>changes.push(value)
+ for(const p of [['w',id,1353],['w',id,1.1],['w',id,1,1],['w',id,'1'],['w',self[0],1],['w',99999,1],
+   ['ws',id,1,0],['ws',id,1,46],['ws',id,1,2.5],['ws',id,1,2,'private']])ws.message(p)
+ assert.equal(o.worn,0);assert.equal(changes.length,0);assert.equal(s.others.size,1)
+ ws.message(['ws',id,354,2]);assert.equal(o.worn,354);c.alarm(1999);assert.equal(o.worn,354)
+ c.alarm(2000);assert.equal(o.worn,0);ws.message(['w',id,1352]);c.at(22000);ws.message(['p']);ws.message(['w',id,1352])
+ c.alarm(47000);assert.equal(o.worn,1352);c.alarm(67000);assert.equal(o.worn,0)
+ ws.message(['w',id,1]);ws.message(['w',id,0]);ws.message(['w',id,2]);ws.message(['-',id])
+ assert.deepEqual(changes,[354,0,1352,0,1,0,2,0]);assert.equal(s.others.size,0);assert.equal(o.worn,0)
+})
+
+test('lost revoke closes within 2s, ignores late traffic and rejoins privately',t=>{
+ const c=client(t),ws=c.welcome(),late=ws.onmessage,{s}=c
+ s.publish(354);ws.message(['wa',354]);s.publish(0);c.alarm(1999);assert(s.ready);assert(s.withdrawing)
+ c.alarm(2000);assert(!s.ready);assert.equal(ws.readyState,3);assert(!s.canShare);assert(!s.pending);assert(!s.withdrawing)
+ c.at(3500);const next=c.welcome();assert.notEqual(next,ws)
+ late({data:'["wa",354]'});c.at(24000);assert(s.canShare);assert.equal(s.shared,0)
+ assert.deepEqual(next.packets.map(([k])=>k),['hi','p'])
+})
+
+test('lost publish ACK and expired local lease stop sharing without a frame',t=>{
+ const c=client(t),ws=c.welcome(),{s}=c
+ assert(s.publish(1));c.alarm(1999);assert(s.pending);assert(!s.withdrawing);assert(!s.shared)
+ c.alarm(2000);assert(!s.pending);assert(!s.ready);assert(!s.shared);assert.equal(ws.readyState,3)
+ c.at(3500);const next=c.welcome();assert(!s.pending);assert(s.publish(1));next.message(['wa',1])
+ c.alarm(48499);assert.equal(s.shared,1);c.alarm(48500);assert(!s.shared);assert(!s.ready);assert(!s.canShare)
+})
+
+test('a gift dialog suppresses walk hotkeys but still accepts explicit consent',t=>{
+ const c=client(t),ws=c.welcome(),{s,events,ui,doc}=c
+ doc.body.choosing=true
+ for(const code of ['KeyG','KeyH','KeyV'])events.keydown({code})
+ ui.wave.onclick();ui.bow.onclick();assert.deepEqual(c.calls,[]);assert.equal(ws.packets.length,1)
+ assert(s.canShare);assert(s.publish(1));ws.message(['wa',1]);assert.equal(s.shared,1)
+ doc.body.choosing=false;events.keydown({code:'KeyG'});assert.deepEqual(c.calls,[0])
+})
+
+test('workshop is heartbeat-only, suppresses input and gives up the socket at 30s',t=>{
+ const c=client(t),{s,events,doc,walker}=c,ws=c.welcome()
+ s.publish(354);ws.message(['wa',354]);doc.body.paused=true;c.at(1000)
+ assert(!s.canShare);assert(!s.publish(1));assert.deepEqual(ws.packets.at(-1),['w',0]);ws.message(['wa',0])
+ for(const code of ['KeyG','KeyH','KeyV'])events.keydown({code})
+ c.ui.wave.onclick();walker.p.x-=.1;c.tick(15000);ws.message(['p']);c.at(29001)
+ assert.deepEqual(c.calls,[]);assert.deepEqual(ws.packets.slice(1),[['w',354],['w',0],['p'],['p']]);assert(s.ready)
+ c.alarm(30999);assert(s.ready);c.alarm(31000);assert(!s.ready)
+ events.online();events.pageshow();c.at(600000);assert.equal(c.sockets.length,1)
+ doc.body.paused=false;c.at(600001);assert.equal(c.sockets.length,2);c.welcome();assert(s.canShare);assert.equal(s.shared,0)
+ events.keydown({code:'KeyV'});events.keydown({code:'KeyG'});assert.deepEqual(c.calls,['view',0])
+})
+
+test('hidden, offline and page exit clear consent and never create duplicate connections',t=>{
+ const c=client(t),{doc,events,s,sockets}=c
+ for(const [exit,enter] of [['visibilitychange','visibilitychange'],['offline','online'],['pagehide','pageshow']]){
+  const ws=c.welcome();assert.equal(ws.packets.length,1);assert.equal(s.shared,0);assert(!s.pending)
+  s.publish(354);ws.message(['wa',354]);if(exit==='visibilitychange')doc.hidden=true
+  events[exit]();assert(!s.ready);assert.equal(s.shared,0);assert.deepEqual(ws.packets.at(-1),['w',0])
+  const count=sockets.length;doc.hidden=false;events[enter]();events.pageshow();assert.equal(sockets.length,count+1)
+ }
+})
+
+test('v1 fallback hello is always empty, including after a v1 session; correction keeps RTT displacement once',t=>{
+ const c=client(t),{s,sockets,walker}=c
+ for(let i=0;i<2;i++){
+  const ws=sockets.at(-1);assert(ws.url.endsWith(channelV2));ws.onerror();c.at(3000+i*6000)
+  const legacy=sockets.at(-1);assert(legacy.url.endsWith(channel));legacy.open()
+  assert.deepEqual(legacy.packets,[['hi',0,start.x,start.z,start.yaw,'']])
+  walker.p.x-=.2;legacy.message(['s',[12345,0,78,-20,.5],[],1,'unused'])
+  assert(Math.abs(walker.p.x-77.8)<1e-6);legacy.message(['c',start.x,start.z]);assert.equal(walker.p.x,start.x)
+  legacy.message(['cap',1]);assert(s.ready);assert(!s.canShare);assert(!s.publish(354));assert.equal(legacy.packets.length,1)
+  legacy.onclose();c.at(6000+i*6000)
+ }
+})
+for(const url of ['file:///review.html','http://localhost:5192/?solo','https://unrelated.example/'])test('no socket on '+new URL(url).protocol+' private entry',t=>{
+ const {s,sockets,events,at}=client(t,url);events.online();at(30000)
+ assert.equal(sockets.length,0);assert(!s.ready);assert(!s.canShare);assert(!s.publish(1));assert(!s.shared)
 })

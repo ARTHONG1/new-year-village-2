@@ -4,12 +4,13 @@ import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
 import {homedir} from 'node:os'
 import {mkdirSync,readdirSync,writeFileSync} from 'node:fs'
-import {capacity,channel} from '../src/together.js'
+import {capacity,channel,channelV2} from '../src/together.js'
 const root=homedir()+'/Library/VibeCoding/AgentTools/playwright/'
 function load(){try{return createRequire(import.meta.url)('playwright-core')}catch{return createRequire(root+readdirSync(root).filter(x=>!x.startsWith('.')).sort().pop()+'/node_modules/')('playwright-core')}}
 const repeat=process.argv[2]==='match',dawn=repeat||process.argv[2]==='sunrise'
 const base='http://127.0.0.1:5192/',url=repeat&&process.argv[3]==='before'?base+'.shots/optics/baseline/':base
-const ws='ws://127.0.0.1:8787'+channel,out=repeat?'.shots/optics/'+process.argv[3]+'/crowd-fixed':'.shots/winter/'+(dawn?'crowd-sunrise':'crowd')
+const dressed=process.argv[4]==='wear'
+const endpoint='ws://127.0.0.1:8787',ws=endpoint+(dressed?channelV2:channel),primary=endpoint+(url===base?channelV2:channel),out=repeat?'.shots/optics/'+process.argv[3]+'/crowd-fixed':'.shots/winter/'+(dawn?'crowd-sunrise':'crowd')
 mkdirSync(out,{recursive:true})
 const browser=await load().chromium.launch({channel:'chrome',args:['--enable-gpu','--ignore-gpu-blocklist']})
 const report={chrome:browser.version(),url,ws,renderers:1,clock:dawn?'2027-01-01T07:45:00+09:00':'current',profiles:[]}
@@ -34,7 +35,7 @@ try{
   const result={name,width,height,mobileEmulated:mobile,issues:[],requests:[],sockets:0};report.profiles.push(result)
   page.on('console',m=>{if(['warning','error'].includes(m.type()))result.issues.push(m.text().slice(0,1000))})
   page.on('pageerror',e=>result.issues.push(e.message));page.on('request',r=>result.requests.push(r.url()))
-  page.on('websocket',s=>{if(s.url()!==ws)result.issues.push('unexpected socket');result.sockets++})
+  page.on('websocket',s=>{if(s.url()!==(result.sockets?ws:primary))result.issues.push('unexpected socket');result.sockets++})
   const snap=id=>page.screenshot({path:`${out}/${name}-${id}.jpg`,quality:95,scale:'css'})
   if(repeat)await page.addInitScript(t=>{window.abTime=t;Date.now=()=>window.abTime},Date.parse(report.clock))
   else if(dawn)await page.clock.setFixedTime(new Date(report.clock))
@@ -45,20 +46,25 @@ try{
   await page.keyboard.press('v');await frames(page,6);result.alone=await pose(page);await snap('alone')
   assert.equal(result.alone.lens,height>width?36:21)
   await page.keyboard.press('v');await frames(page,4)
-  result.welcome=await page.evaluate(async({ws,capacity})=>{
+  result.welcome=await page.evaluate(async({ws,capacity,dressed})=>{
    const {square,p,view}=__homi,guests=window.testGuests=[]
    const enter=i=>new Promise((resolve,reject)=>{
     const client=new WebSocket(ws);guests.push(client)
-    client.onopen=()=>client.send(JSON.stringify(['hi',i%2,p.x,p.z,view.heading,'']))
+    client.onopen=()=>client.send(JSON.stringify(['hi',i%2,p.x,p.z,view.heading,...(dressed?[]:[''])]))
     client.onerror=()=>reject(Error('local WebSocket failed'));client.onclose=()=>reject(Error('closed before welcome'))
-    client.onmessage=e=>{const [kind,who,peers,room]=JSON.parse(e.data);if(kind==='s')resolve({id:who[0],room,seen:peers.length})}
+    client.onmessage=e=>{const [kind,who,peers,room]=JSON.parse(e.data);if(kind==='s'){if(dressed)client.send(JSON.stringify(['w',i===1?1352:1+(i*79)%1352]));resolve({id:who[0],room,seen:peers.length})}}
    })
    const rows=[]
    for(let i=0;i<capacity;i++)rows.push(await enter(i))
    const next=rows.pop()
    return {room:square.room,distinct:new Set([square.own,...rows.map(r=>r.id),next.id]).size,
     matched:rows.every((r,i)=>r.room===square.room&&r.seen===i+1&&/^\d{5}$/.test(r.id)),nextRoom:next.room,nextSeen:next.seen}
-  },{ws,capacity})
+  },{ws,capacity,dressed})
+  if(dressed){
+   await page.evaluate(()=>{__homi.view.home.wear(1);__homi.square.publish(1)})
+   await page.waitForFunction(n=>__homi.square.shared===1&&[...__homi.square.others.values()].filter(o=>o.actor.worn).length===n-1,capacity)
+   result.wearing=capacity
+  }
   const welcome=result.welcome
   assert(welcome.matched&&welcome.distinct===capacity+1&&welcome.room!==welcome.nextRoom&&welcome.nextSeen===0)
   await page.waitForFunction(n=>__homi.square.others.size===n,capacity-1,{timeout:4000});await frames(page,18)
@@ -87,16 +93,19 @@ try{
   if(repeat){
    result.turn=await page.evaluate(async()=>{
     const h=__homi,ms=[],step=()=>new Promise(requestAnimationFrame),yaw=h.p.yaw,time0=Date.now()
-    const start=h.frames,t0=performance.now();let prev=t0,calls=0,triangles=0
+    const start=h.frames,t0=performance.now();let prev=t0,calls=0,triangles=0,batches=0,ornaments=0
     for(let i=1;i<=240;i++){
      window.abTime=time0+Math.floor(i*1000/60);h.p.yaw=yaw+1.1*Math.PI*2*i/240
      const n=h.frames;do{await step()}while(h.frames===n)
      const t=performance.now(),r=h.renderer.info.render;ms.push(t-prev);prev=t
      calls=Math.max(calls,r.calls);triangles=Math.max(triangles,r.triangles)
+     const pouches=h.scene.children.filter(m=>m.isInstancedMesh&&m.visible&&m.name.startsWith('복주머니 · '))
+     batches=Math.max(batches,pouches.length);ornaments=Math.max(ornaments,pouches.reduce((n,m)=>n+m.count,0))
     }
     const frames=h.frames-start,sorted=[...ms].sort((a,b)=>a-b)
-    return {frames,deg:Math.round((h.p.yaw-yaw)*180/Math.PI),fps:+(frames*1000/(prev-t0)).toFixed(2),p95:+sorted[227].toFixed(2),max:+sorted.at(-1).toFixed(2),over50:ms.filter(x=>x>50).length,calls,triangles,people:h.square.others.size+1,quality:h.quality,intervals:ms.map(x=>+x.toFixed(2))}
+    return {frames,batches,ornaments,deg:Math.round((h.p.yaw-yaw)*180/Math.PI),fps:+(frames*1000/(prev-t0)).toFixed(2),p95:+sorted[227].toFixed(2),max:+sorted.at(-1).toFixed(2),over50:ms.filter(x=>x>50).length,calls,triangles,people:h.square.others.size+1,quality:h.quality,intervals:ms.map(x=>+x.toFixed(2))}
    });assert(result.turn.frames===240&&result.turn.deg===396&&result.turn.people===capacity)
+   assert(dressed?result.turn.ornaments>1&&result.turn.batches<=3:result.turn.ornaments===0)
   }
   // The clock shim also affects RAF: report timings only from native Chrome.
   if(!dawn){
@@ -114,7 +123,7 @@ try{
    await page.keyboard.up('e');assert(result.turn.deg>=360&&result.turn.people===capacity)
   }
   await page.evaluate(()=>testGuests.forEach(s=>s.close()));await page.waitForFunction(()=>__homi.square.others.size===0,null,{timeout:5000})
-  assert.equal(result.sockets,capacity+1);assert.deepEqual(result.issues,[]);assert(result.requests.every(r=>r===url||r.startsWith(url+'coast.js?v=')))
+  assert.equal(result.sockets,capacity+1);assert.deepEqual(result.issues,[]);assert(result.requests.every(r=>r===url||r.startsWith(url+'coast-')||r.startsWith(url+'coast.js?v=')))
   console.log(name,result.welcome,result.group,'labels',result.names,result.greetingLabels,repeat?{...result.turn,intervals:undefined}:result.turn);await page.close()
  }
  report.passed=true

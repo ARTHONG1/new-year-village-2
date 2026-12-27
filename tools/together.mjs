@@ -11,7 +11,9 @@ const sunrise=mode==='sunrise',offline=url.startsWith('file:')||new URL(url).sea
 assert(!sunrise||url.startsWith('http://127.0.0.1:'))
 mkdirSync(out,{recursive:true})
 const browser=await load().chromium.launch({channel:'chrome',args:['--enable-gpu','--ignore-gpu-blocklist']})
-const report={url,chrome:browser.version(),mode,offline,profiles:[],issues:[],sockets:[],requests:[]}
+const site=new URL(url),expected=site.protocol==='https:'?'wss://new-year-village-2-square.banjjak-skdl3965.workers.dev':'ws://127.0.0.1:8787'
+// Keep only allow-list outcomes in reports; no raw URLs, frames or errors.
+const report={chrome:browser.version(),mode,offline,profiles:[],issues:[],sockets:[],requests:[]}
 const snap=async(p,id)=>p.screenshot({path:out+'/'+id+'.jpg',quality:96,scale:'css'})
 const frames=(p,n)=>p.evaluate(async n=>{while(n--)await new Promise(requestAnimationFrame)},n)
 const state=p=>p.evaluate(()=>{
@@ -20,8 +22,15 @@ const state=p=>p.evaluate(()=>{
 })
 async function open(profile,width,height,style){
  const mobile=width<1000,p=await browser.newPage({viewport:{width,height},deviceScaleFactor:mobile?3:1,isMobile:mobile,hasTouch:mobile})
- p.on('console',m=>{if(['warning','error'].includes(m.type())){report.issues.push(m.text().slice(0,2000));console.error(m.text().slice(0,800))}});p.on('pageerror',e=>{report.issues.push(e.message);console.error(e.message)})
- p.on('request',r=>report.requests.push(r.url()));p.on('websocket',w=>report.sockets.push(w.url()))
+ p.on('console',m=>{if(['warning','error'].includes(m.type()))report.issues.push(m.type())})
+ p.on('pageerror',()=>report.issues.push('pageerror'))
+ p.on('request',r=>{
+  const u=new URL(r.url()),base=new URL('.',site)
+  const entry=u.href===site.href.split('#')[0]
+  const bundle=u.href.startsWith(base.href)&&/^coast(?:[-.][a-zA-Z0-9_-]+)?\.js(?:\?v=[a-f0-9]+)?$/.test(u.href.slice(base.href.length))
+  report.requests.push(entry?'entry':bundle?'coast':'unexpected')
+ })
+ p.on('websocket',w=>report.sockets.push(w.url()===expected+'/v2/coast'?2:w.url()===expected+'/v1/coast'?1:0))
  if(sunrise)await p.clock.setFixedTime(new Date('2027-01-01T07:45:00+09:00'))
  const prior=report.sockets.length
  await p.goto(url);await p.waitForFunction(()=>window.__homi?.frames>=10||document.querySelector('main').textContent.includes('WebGL'))
@@ -59,7 +68,9 @@ async function resume(p,profile){
  await p.context().setOffline(false)
  await p.waitForFunction(()=>__homi.square.ready,null,{timeout:6000})
  const restored=await state(p)
- assert(disconnected.third&&restored.third&&restored.valid&&restored.me===initial.me&&restored.style===initial.style)
+ assert(disconnected.third&&restored.third&&restored.valid&&restored.style===initial.style)
+ assert.match(String(restored.me),/^\d{5}$/)
+ assert(await p.evaluate(()=>!__homi.square.shared&&!__homi.square.pending))
  ;(report.resumes??=[]).push({profile,id:initial.me,offline:!disconnected.ready,restored:restored.me,valid:restored.valid,third:restored.third})
 }
 const see=(p,name)=>p.waitForFunction(id=>__homi.square.others.has(id),name,{timeout:7000})
@@ -98,8 +109,11 @@ try{
   report.bow=await state(a);await snap(a,'pc-bow')
   await b.context().setOffline(true);await a.waitForFunction(id=>!__homi.square.others.has(id),B,{timeout:5500});await b.waitForFunction(()=>!__homi.square.ready)
   report.disconnected=await state(b);await b.context().setOffline(false);await b.waitForFunction(()=>__homi.square.ready);const again=(await state(b)).me
-  await see(a,again);report.reconnected=await Promise.all([state(a),state(b)]);assert.equal(again,B);assert.equal(report.reconnected[0].others.filter(o=>o.id===B).length,1)
-  await b.close();await a.waitForFunction(id=>!__homi.square.others.has(id),B,{timeout:6000});report.afterLeave=await state(a)
+  assert.match(String(again),/^\d{5}$/);assert.notEqual(again,A)
+  await see(a,again);report.reconnected=await Promise.all([state(a),state(b)])
+  assert.equal(report.reconnected[0].others.filter(o=>o.id===again).length,1)
+  assert(await b.evaluate(()=>!__homi.square.shared&&!__homi.square.pending))
+  await b.close();await a.waitForFunction(id=>!__homi.square.others.has(id),again,{timeout:6000});report.afterLeave=await state(a)
   console.log('two-way movement, wave, reply, bow, disconnect, reconnection and leave OK')
  }else{await b.close();assert.equal(report.sockets.length,0)}
  await resume(a,'pc');await a.close()
@@ -109,8 +123,7 @@ try{
  }
  if(offline)assert.equal(report.sockets.length,0)
  else {
-  const expected=url.startsWith('https:')?'wss://new-year-village-2-square.banjjak-skdl3965.workers.dev':'ws://127.0.0.1:8787'
-  assert(report.sockets.length>=4&&report.sockets.every(s=>s===expected+'/v1/coast'))
+  assert(report.sockets.length>=4&&report.sockets.every(s=>s===2))
  }
- assert(report.requests.every(r=>r===url||r.startsWith(new URL('./coast.js?v=',url).href)));assert.deepEqual(report.issues,[]);report.passed=true
+ assert(!report.requests.includes('unexpected'));assert.deepEqual(report.issues,[]);report.passed=true
 }finally{await browser.close();writeFileSync(out+'/together.json',JSON.stringify(report,null,2))}
