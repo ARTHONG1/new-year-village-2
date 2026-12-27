@@ -184,7 +184,7 @@ export function gull(scene,sea,low){
   path.arcLengthDivisions=420
   const before=new T.Vector3(),after=new T.Vector3(),dir=new T.Vector3()
   function update(time){
-    const t=time%24-5.6,left=13.5-t
+    const t=time%24-5.6,left=13.5-t,cycle=time*(2*PI/2400)
     const open=smooth(-.38,.03,t)*smooth(-.73,-.05,left)
     const air=smooth(0,.54,t)*smooth(0,.8,left)
     const tuck=smooth(.16,.91,t)*smooth(.4,1.36,left)
@@ -210,19 +210,19 @@ export function gull(scene,sea,low){
     const stroke=cos(phase),flap=power*open
     bird.position.y+=.148-.018*stroke*flap*air
     bird.rotation.set(bank,yaw+heading,pitch+.035*air,'YZX')
-    body.position.y=-.023*crouch+.002*sin(3.3*time)*(1-air)
+    body.position.y=-.023*crouch+.002*sin(1261*cycle)*(1-air)
     body.rotation.z=.17*flare-.085*crouch+.026*sin(phase)*flap
     head.position.set(.093+.029*air,.072-.044*air-.006*crouch,0)
     const look=smooth(.78,1.03,t+5.6)-smooth(2.2,2.51,t+5.6)
-    head.rotation.set(-.48*bank,(.13*sin(time*1.65)+.61*look)*(1-air),
-      -.59*pitch-.17*flare-.17*look+.055*sin(time*2.9),'YXZ')
+    head.rotation.set(-.48*bank,(.13*sin(630*cycle)+.61*look)*(1-air),
+      -.59*pitch-.17*flare-.17*look+.055*sin(1108*cycle),'YXZ')
     legs.rotation.z=-1.31*tuck+.19*flare*air
     feet.rotation.z=-1.47*tuck
     tail.scale.z=1+.32*air+.6*flare+.26*flap
     tail.rotation.z=.055+.31*flare+.041*sin(phase)*flap
     bird.morphTargetInfluences[0]=1-open
     for(const {arm,wrist,side} of wings){
-      const lift=.106+.035*sin(time*2.1+side)+.19*flare+.71*power*stroke+.63*(1-air)
+      const lift=.106+.035*sin(802*cycle+side)+.19*flare+.71*power*stroke+.63*(1-air)
       arm.rotation.set(-side*lift*open,-side*.1*flap*(1-stroke),0)
       wrist.rotation.set(side*open*(.21+.49*power*sin(phase+.48)),
         -side*open*(.08+.28*power*(1-sin(phase))*.5),-.1*flap*sin(phase))

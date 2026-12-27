@@ -79,8 +79,8 @@ export function wind(material,clock,flex){
   s.uniforms.windTime=clock
   s.vertexShader='uniform float windTime;\n'+s.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
     vec3 root=instanceMatrix[3].xyz;
-    float phase=dot(root.xz,vec2(.34,.17))+windTime*1.61;
-    float gust=sin(phase)+.36*cos(phase*2.17-root.y*.84)+.21*sin(phase*3.2+position.z*2.8);
+    float phase=dot(root.xz,vec2(.34,.17)),cycle=windTime*(6.2831853/2400.);
+    float gust=sin(phase+615.*cycle)+.36*cos(phase*2.17+1335.*cycle-root.y*.84)+.21*sin(phase*3.2+1968.*cycle+position.z*2.8);
     float strength=smoothstep(.4,5.,root.y)*${flex.toFixed(3)};
     vec3 flex=vec3(-1.,.26,-.44)*gust*strength*(1.+.23*position.y);
     transformed+=flex*mat3(instanceMatrix);`)

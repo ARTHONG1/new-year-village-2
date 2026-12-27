@@ -1,7 +1,8 @@
 import * as T from 'three'
 import {ground} from './ground.js'
 import {walk} from './walk.js'
-import {navigation,start} from './plan.js'
+import {navigation,start,sunriseView} from './plan.js'
+import {events,eventLabel,kst,midnight,DAY,sunAt} from './solar.js'
 import {hands} from './hands.js'
 import {buildings} from './buildings.js'
 import {dawn} from './dawn.js'
@@ -18,10 +19,27 @@ function run(){
  const light=lighting(renderer,scene,low),nav=navigation(),bronze=hands(scene,low,light)
  const bird=gull(scene,bronze,low)
  const land=ground(scene,nav,low,light);buildings(scene,nav.block,light,low)
- const update=dawn(scene,light.sun,low,light.clock,land.field),walker=walk(canvas,nav),p=walker.p
+ const update=dawn(scene,light.sun,low,light.clock,land.field,light.skyCycle),walker=walk(canvas,nav),p=walker.p
+ const time=document.querySelector('time'),almanac=document.querySelector('header span')
+ let today,second=-1,wallTime
+ function syncLabels(ms){
+  const tick=Math.floor(ms/1000);if(tick===second)return
+  second=tick;time.textContent=kst(ms,true)
+  if(!today||midnight(ms)!==today.day){
+   today=events(ms)
+   almanac.textContent=`일출 ${eventLabel(today.rise)} · 일몰 ${eventLabel(today.set)}`
+  }
+ }
+ const arrival=Date.now();syncLabels(arrival)
+ // Frame the upcoming sunrise for people arriving early, including the
+ // previous evening. Never track the sun or move the viewer afterwards.
+ const rise=arrival>today.set?events(arrival+DAY).rise:today.rise
+ const spot=arrival<=rise+45*60000?sunriseView(sunAt(rise).yaw):start
+ const entry=nav.valid(spot.x,spot.z)?spot:start
+ Object.assign(p,entry)
  const mirror=mirrorPass(renderer,scene,camera,update.sea,low)
  const probe=skyProbe(renderer,scene,update.sky,low)
- let previous=0,elapsed=0,frames=0,frameTime=0,scale=1,paused=false,warmAfter=1
+ let previous=0,frames=0,frameTime=0,scale=1,paused=false,warmAfter=1
  let wide=0,travel=false,lens=21,walking=54,manualLens,manualTime
  function project(){
   const blend=wide*wide*(3-2*wide)
@@ -36,19 +54,25 @@ function run(){
   renderer.setSize(Math.round(w*dpr),Math.round(h*dpr),false)
  }
  addEventListener('resize',resize);resize()
- document.addEventListener('visibilitychange',()=>{previous=0})
+ const resume=()=>{previous=0}
+ document.addEventListener('visibilitychange',resume);addEventListener('pageshow',resume)
  canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();paused=true;walker.clear();message.textContent='그래픽 연결을 복구하는 중입니다.'})
- canvas.addEventListener('webglcontextrestored',()=>{probe(manualTime??elapsed,true);mirror.reset();resize();warmAfter=frames+1;paused=false;previous=0;message.textContent=''})
+ canvas.addEventListener('webglcontextrestored',()=>{mirror.reset();resize();warmAfter=frames+1;paused=false;resume();message.textContent=''})
  function frame(now){
   if(paused||document.hidden)return
-  const dt=previous?Math.min(.1,(now-previous)/1000):0;previous=now;elapsed+=dt
-  const t=manualTime??elapsed
+  // Only movement is integrated and clamped. Every rendered frame samples
+  // UTC again, even after sleep, throttling, a clock correction or GL loss.
+  const ms=Date.now(),resync=!previous||Math.abs(ms-wallTime)>1500
+  const dt=previous?Math.min(.1,(now-previous)/1000):0;previous=now
+  wallTime=ms;syncLabels(ms)
+  // Bounded, shared phase for short-period animation (float GPU uniforms).
+  const t=manualTime??(ms%2400000)/1000
   walker.advance(dt)
-  if(!travel&&(Math.hypot(p.x-start.x,p.z-start.z)>.002||Math.abs(p.yaw-start.yaw)+Math.abs(p.pitch-start.pitch)>.002))travel=true
+  if(!travel&&(Math.hypot(p.x-entry.x,p.z-entry.z)>.002||Math.abs(p.yaw-entry.yaw)+Math.abs(p.pitch-entry.pitch)>.002))travel=true
   if(travel&&wide<1)wide=Math.min(1,wide+dt/.88)
   project();camera.position.set(p.x,1.62,p.z);camera.rotation.set(p.pitch,-Math.PI/2-p.yaw,0,'YXZ')
-  light.update(t,scale);update(t,camera,scale);land(t,camera,scale);bird(t)
-  probe(t);mirror();renderer.render(scene,camera)
+  light.update(ms,t,scale,resync);update(t,camera,scale);land(t,camera,scale);bird(t)
+  probe(ms,resync);mirror();renderer.render(scene,camera)
   if(!frames){message.textContent='';document.body.classList.add('ready');document.querySelector('small').textContent=coarse?'왼쪽 패드로 이동 · 화면을 밀어 둘러보기':'W A S D 또는 방향키로 걷기　·　드래그로 둘러보기'}
   // After the first frame is on screen, prepare the as-yet invisible plaza,
   // pine and masonry shaders. Never await them or hold back camera input.
@@ -60,7 +84,7 @@ function run(){
    frameTime=0
   }}
  }
- if(navigator.webdriver)window.__homi={p,nav,renderer,scene,camera,walker,sun:light.sun,get frames(){return frames},get quality(){return scale},review(fov,t){manualLens=fov;manualTime=t;project()}}
+ if(navigator.webdriver)window.__homi={p,nav,renderer,scene,camera,walker,sun:light.sun,get wallTime(){return wallTime},get frames(){return frames},get quality(){return scale},review(fov,t){manualLens=fov;manualTime=t;project()}}
  renderer.setAnimationLoop(frame)
 }
 try{run()}catch(e){console.error(e);message.textContent='3D 장면을 열지 못했습니다. WebGL 2와 하드웨어 가속이 켜진 브라우저에서 다시 열어 주세요.'}

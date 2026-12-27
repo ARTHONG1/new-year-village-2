@@ -9,7 +9,7 @@ function chromiumTool(){
  catch{return createRequire(root+readdirSync(root).filter(x=>!x.startsWith('.')).sort().pop()+'/node_modules/')('playwright-core').chromium}
 }
 const browser=await chromiumTool().launch({headless:true,channel:'chrome',args:['--enable-gpu','--ignore-gpu-blocklist']})
-const url=process.argv[2]||'http://127.0.0.1:5192/',dir='.shots/'+(url.startsWith('https:')?'live':'local')+'/'
+const url=process.argv[2]||'http://127.0.0.1:5192/',dir='.shots/'+(process.argv[3]||(url.startsWith('https:')?'live':'local'))+'/'
 mkdirSync(dir,{recursive:true})
 const report=[]
 try{for(const mobile of [false,true]){
@@ -35,15 +35,15 @@ try{for(const mobile of [false,true]){
  if(!mobile){
   await page.mouse.move(1000,360);await page.mouse.down();await page.mouse.move(180,280,{steps:8});await page.mouse.up()
   assert((await pose()).yaw-start.yaw>1.6)
-  await page.keyboard.down('KeyE');await page.waitForFunction(()=>__homi.p.yaw>7);await page.keyboard.up('KeyE');assert((await pose()).yaw>Math.PI*2)
+  await page.keyboard.down('KeyE');await page.waitForFunction(yaw=>__homi.p.yaw-yaw>2*Math.PI,start.yaw);await page.keyboard.up('KeyE');assert((await pose()).yaw-start.yaw>Math.PI*2)
   await view(39,0,Math.PI,.03);await page.keyboard.down('ArrowUp');await frames(15);await page.keyboard.up('ArrowUp');assert((await pose()).x<38.8)
  }else{
   const client=await page.context().newCDPSession(page);const touch=(type,points)=>client.send('Input.dispatchTouchEvent',{type,touchPoints:points.map(([x,y,id])=>({x,y,id}))})
   await touch('touchStart',[[66,756,1]]);await touch('touchStart',[[66,756,1],[305,340,2]])
   await touch('touchMove',[[66,706,1],[126,370,2]]);await frames(25);await touch('touchEnd',[])
-  let moved=await pose();console.log('touch',moved);assert(moved.z>start.z+.35&&moved.yaw>start.yaw+.75&&moved.pitch>0)
+  let moved=await pose();console.log('touch',moved);assert(Math.hypot(moved.x-start.x,moved.z-start.z)>.35&&moved.yaw>start.yaw+.75&&moved.pitch>start.pitch)
   for(let k=0;k<4;k++){await touch('touchStart',[[344,250,1]]);await touch('touchMove',[[54,250,1]]);await touch('touchEnd',[])}
-  assert((await pose()).yaw>2*Math.PI)
+  assert((await pose()).yaw-start.yaw>2*Math.PI)
  }
  await view(-38,0,0,.02);await page.keyboard.down('KeyW');let walking=await perf(90);await page.keyboard.up('KeyW');assert((await pose()).x> -37)
  if(mobile){await page.setViewportSize({width:844,height:390});await frames(5);assert(Math.abs(await page.evaluate(()=>__homi.camera.aspect)-844/390)<.01);await snap('landscape')}

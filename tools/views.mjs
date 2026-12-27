@@ -13,10 +13,13 @@ try{for(const [profile,w,h] of [['pc',1440,810],['phone',390,844],['wide',844,39
  const mobile=profile!=='pc';if(mode==='fast'&&mobile)break
  const page=await browser.newPage({viewport:{width:w,height:h},deviceScaleFactor:mobile?3:1,isMobile:mobile,hasTouch:mobile}),errors=[],requests=[]
  page.on('console',m=>{if(['error','warning'].includes(m.type())){console.log(m.text().slice(0,2400));errors.push(m.text().slice(0,300))}});page.on('pageerror',e=>{console.log(e.message);errors.push(e.message)});page.on('request',r=>requests.push(r.url()))
+ const base=Date.parse('2027-01-01T07:47:00+09:00')
+ await page.clock.setFixedTime(new Date(base))
  await page.goto(url);await page.waitForFunction(()=>window.__homi?.frames>=8||document.querySelector('main').innerText.includes('WebGL'))
  assert.equal(await page.locator('main').innerText(),'');assert(!errors.length)
  const frames=n=>page.evaluate(n=>new Promise(resolve=>{function next(){if(--n<=0)resolve();else requestAnimationFrame(next)}requestAnimationFrame(next)}),n)
  const save=async(name,pose,fov,at=4)=>{
+  await page.clock.setFixedTime(new Date(base+at*1000))
   let report=await page.evaluate(({pose,fov,at})=>{let h=__homi;h.walker.clear();if(pose){const [x,z,yaw,pitch]=pose;Object.assign(h.p,{x,z,yaw,pitch})}if(h.review)h.review(fov,at);else if(fov){h.camera.fov=fov;h.camera.updateProjectionMatrix()}return h.nav.valid(h.p.x,h.p.z)},{pose,fov,at});assert(report,`Invalid pose: ${name}`)
   await frames(5);await page.screenshot({path:`${out}/${profile}-${name}.jpg`,quality:97,scale:'css'})
   return page.evaluate(()=>{let h=__homi;return {position:{...h.p},fov:h.camera.fov,sun:h.sun?.toArray(),size:[h.renderer.domElement.width,h.renderer.domElement.height],draws:h.renderer.info.render.calls,tris:h.renderer.info.render.triangles}})

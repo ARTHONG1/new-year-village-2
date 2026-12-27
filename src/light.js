@@ -1,15 +1,8 @@
 import * as T from 'three'
-
-// Radians above the horizon and clockwise from the local east axis. The
-// initial solar vector is measured through the real gap in the mesh, not
-// projected in screen space. A single asymptotic morning, never a loop.
-export function solar(time,out){
- const rise=-Math.expm1(-time/1320)
- const az=.491+.063*rise,alt=.062+.096*rise
- return out.set(Math.cos(az)*Math.cos(alt),Math.sin(alt),Math.sin(az)*Math.cos(alt))
-}
+import {DAY,RADIUS,sunAt} from './solar.js'
+const {smoothstep}=T.MathUtils
 export function lighting(renderer,scene,low){
- const sun=solar(0,new T.Vector3()),clock=new T.Uniform(0)
+ const sun=new T.Vector3(),clock=new T.Uniform(0),skyCycle=new T.Uniform(new T.Vector3()),state={}
  const skyFill=new T.HemisphereLight(0xc0d4f6,0x87736c,.71)
  const key=new T.DirectionalLight(0xffba6c,3.15)
  key.target.position.set(18,0,-12);key.castShadow=true;scene.add(key,key.target,skyFill)
@@ -17,20 +10,34 @@ export function lighting(renderer,scene,low){
  const shadow=key.shadow;shadow.mapSize.set(low?1536:3072,low?768:1536);shadow.bias=-.000057;shadow.normalBias=.031;shadow.radius=1.25
  Object.assign(shadow.camera,{left:-192,right:192,top:49,bottom:-29,near:15,far:850});shadow.camera.updateProjectionMatrix()
  scene.fog=new T.FogExp2(0xa79391,.00335)
- let last=-100
- function update(t,quality){
-  clock.value=t;solar(t,sun)
-  const k=T.MathUtils.clamp((sun.y-.06)/.095,0,1)
-  renderer.toneMappingExposure=.945-.125*k
-  key.color.setRGB(1,.465+.24*k,.16+.26*k);key.intensity=4.63+2.2*k
-  skyFill.intensity=1.09+.38*k;scene.environmentIntensity=.53+.09*k
-  scene.fog.color.setRGB(.372+.08*k,.306+.124*k,.32+.16*k)
+ let last=-Infinity
+ function update(ms,t,quality,force){
+  sun.copy(sunAt(ms,state));clock.value=t
+  skyCycle.value.set(ms%DAY/DAY,Math.cos(state.sidereal),Math.sin(state.sidereal))
+  const h=sun.y,twilight=smoothstep(h,-.18,.048),day=smoothstep(h,.05,.315)
+  const visible=smoothstep(state.apparent,-RADIUS,RADIUS),warm=smoothstep(h,-.005,.068)
+  // Adapt to darkness without lifting daylight or putting direct solar
+  // illumination on the ground when the disc is below the horizon.
+  const dark=1-smoothstep(h,-.195,-.063)
+  renderer.toneMappingExposure=1.16-.215*twilight-.21*day+.21*dark
+  key.color.setRGB(1,.214+.251*warm+.46*day,.043+.117*warm+.65*day)
+  key.intensity=visible*(.78+3.85*warm+2.55*day)
+  skyFill.color.setRGB(.29+.24*twilight,.48+.18*twilight,.96)
+  skyFill.groundColor.setRGB(.12+.122*twilight,.145+.027*twilight,.25-.1*twilight)
+  skyFill.intensity=.145+.945*twilight+.57*day+.125*dark
+  scene.environmentIntensity=.39+.14*twilight+.14*day
+  scene.fog.color.setRGB(.009+.363*twilight+.135*day,.019+.287*twilight+.328*day,.048+.272*twilight+.466*day)
+  scene.fog.density=.00405-.0007*twilight-.00084*day
   key.position.copy(key.target.position).addScaledVector(sun,460)
-  // Quantisation is below a shadow texel for nearby casters. Keep the light
-  // continuous, caching only expensive depth passes, not the illumination.
-  if(Math.abs(t-last)>(low||quality<.84?2.2:.85)){renderer.shadowMap.needsUpdate=true;last=t}
+  // At noon a shallow dawn frustum would cut across the square. Fit its
+  // vertical span to the inclination on the same cadence as the depth map.
+  if(force||Math.abs(ms-last)>(low||quality<.84?2200:850)){
+   const extent=Math.max(0,h)*185
+   shadow.camera.top=49+extent;shadow.camera.bottom=-29-extent
+   shadow.camera.updateProjectionMatrix();renderer.shadowMap.needsUpdate=true;last=ms
+  }
  }
- return {sun,clock,update}
+ return {sun,clock,skyCycle,update,state}
 }
 
 // A low-resolution copy of the actual sky shader lights all PBR surfaces.
@@ -41,10 +48,10 @@ export function skyProbe(renderer,scene,sky,low){
  copy.material=sky.material.clone();copy.material.uniforms=sky.material.uniforms
  copy.material.defines={...sky.material.defines,PROBE:1};copy.material.toneMapped=false
  world.add(copy)
- let last=0
- function refresh(t,force=false){
-  if(!force&&Math.abs(t-last)<(low?51:28))return
-  last=t;probe.update(renderer,world);scene.environment=target.texture;renderer.shadowMap.needsUpdate=true
+ let last=-Infinity
+ return function refresh(ms,force=false){
+  const nearHorizon=Math.abs(sky.material.uniforms.sunlight.value.y)<.12
+  if(!force&&Math.abs(ms-last)<(nearHorizon?12000:28000)*(low?1.8:1))return
+  last=ms;probe.update(renderer,world);scene.environment=target.texture;renderer.shadowMap.needsUpdate=true
  }
- refresh(0,true);return refresh
 }

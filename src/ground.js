@@ -128,7 +128,9 @@ export function ground(scene,nav,low,lighting={}){
   }
  }))
  // Coast lighting, benches, bollards and planted windbreaks.
+ const lamps=[]
  function lamp(x,z,h=5.6){
+  lamps.push([x,z])
   shade(x,.026,z,.86,.86);nav.round(x,z,.19);cyl(metal,0x403f40,x,h*.5,z,.055,.108,h);cyl(metal,0x48434a,x,.32,z,.14,.2,.64)
   for(let s of [-1,1]){
    beam(metal,0x484246,v(x,h-.65,z),v(x+s*.82,h,z),.044);cyl(lit,0xffdfad,x+.82*s,h,z,.18,.12,.22);cyl(metal,0x424246,x+.82*s,h+.15,z,.08,.26,.12)
@@ -189,6 +191,14 @@ export function ground(scene,nav,low,lighting={}){
  const footprints=new T.InstancedMesh(new T.PlaneGeometry(1,1).rotateX(-pi/2),new T.MeshBasicMaterial({map:ao,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1}),shadows.length)
  shadows.forEach(([x,y,z,w,d],i)=>footprints.setMatrixAt(i,new T.Matrix4().makeScale(w,1,d).setPosition(x,y,z)))
  scene.add(footprints)
+ // Reuse the procedural radial falloff for pools of light at night; a single
+ // batched pass avoids dozens of point lights on mobile.
+ const lampMap=new T.DataTexture(data.map((n,i)=>i%4===3?n:255),size,size)
+ lampMap.magFilter=T.LinearFilter;lampMap.needsUpdate=true
+ const glow=new T.MeshBasicMaterial({transparent:true,depthWrite:false,blending:T.AdditiveBlending,map:lampMap,color:0xffbf75,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1})
+ const pools=new T.InstancedMesh(footprints.geometry,glow,lamps.length)
+ lamps.forEach(([x,z],i)=>pools.setMatrixAt(i,new T.Matrix4().makeScale(14,1,11).setPosition(x,.017,z)))
+ scene.add(pools)
  // Rasterize needles on branches once, in crossed planes. Keep large mass and small detail at distance.
  const needles=document.createElement('canvas');needles.width=needles.height=256
  const g=needles.getContext('2d');g.lineCap='round'
@@ -230,6 +240,9 @@ export function ground(scene,nav,low,lighting={}){
   const mesh=new T.Mesh(mergeGeometries(geos),material);mesh.castShadow=material!==lit&&material!==grass&&material!==tar;mesh.receiveShadow=true;scene.add(mesh)
  }
  return Object.assign((t,camera,scale)=>{
+  const dim=1-T.MathUtils.smoothstep(lighting.sun?.y??1,-.092,.028)
+  lit.color.setScalar(.52+2.9*dim);glow.opacity=.41*dim;pools.visible=dim>.001
+  canopy.emissiveIntensity=twigs.emissiveIntensity=1-.91*dim
   shore(camera,scale)
   for(const {sprays} of groves){
    const distance=sprays.boundingBox.distanceToPoint(camera.position)

@@ -69,7 +69,6 @@ function masonry(low) {
 function finishes(lighting, low) {
   const weather = new T.Uniform(weatherMap(low))
   const sun = new T.Uniform(lighting.sun ?? new T.Vector3())
-  const clock = lighting.clock ?? new T.Uniform(0)
   function finish(kind, roughness, metalness, maps) {
     const material = new T.MeshStandardMaterial({vertexColors:true, roughness, metalness, ...maps})
     material.defines[kind] = 1
@@ -77,7 +76,6 @@ function finishes(lighting, low) {
     material.onBeforeCompile = shader => {
       shader.uniforms.coastalWear = weather
       shader.uniforms.facadeSun = sun
-      shader.uniforms.facadeTime = clock
       shader.vertexShader = `
         varying vec3 vCoat;
         #ifndef ARCH_BRICK
@@ -106,7 +104,6 @@ function finishes(lighting, low) {
         #endif
         #ifdef ARCH_GLASS
           uniform vec3 facadeSun;
-          uniform float facadeTime;
           varying vec2 vBay;
         #endif
       ` + shader.fragmentShader.replace('#include <normal_fragment_maps>', `
@@ -170,8 +167,8 @@ function finishes(lighting, low) {
         vec3 gleam = reflectedLight.directSpecular * (.73+.39*lobe);
         vec3 inside = totalDiffuse * (.48+.23*vBay.y);
         // A few warm rooms behind the glazing; grouped by bay, not by pixel.
-        float lit = smoothstep(.84,.94,vBay.x)*(1.-.84*smoothstep(0.,1200.,facadeTime));
-        inside += vec3(.108,.052,.018)*lit*(.73+.24*wash.r);
+        float lit = smoothstep(.69,.91,vBay.x)*(1.-smoothstep(-.075,.052,facadeSun.y));
+        inside += vec3(.31,.14,.046)*lit*(.73+.24*wash.r);
         outgoingLight = (inside+sky+gleam)*(1.-.68*seal-.08*film);
         #include <opaque_fragment>`)
     }

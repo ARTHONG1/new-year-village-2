@@ -270,7 +270,7 @@ function bronze({sun=vector(.876,.065,.477),clock=new T.Uniform(0)}){
         float tarnish=smoothstep(.08,.53,bloom+.49*runs+.6*grain+.36*pits);
         float spray=castPos.y+2.7+.37*bloom+.26*runs+.18*grain;
         float brine=1.-smoothstep(.44,1.22,spray);
-        float wet=1.-smoothstep(.04,.54,spray-.062*sin(castTime*1.75+castPos.x*3.2));
+        float wet=1.-smoothstep(.04,.54,spray-.062*sin(castTime*(668.*6.2831853/2400.)+castPos.x*3.2));
         float crust=brine*(1.-wet)*smoothstep(-.22,.48,grain+pits+.7*runs);
         diffuseColor.rgb*=mix(vec3(1.),vec3(.53,1.13,1.19),tarnish);
         diffuseColor.rgb*=1.+.34*bloom+.26*runs+.4*grain+.55*pits-.26*wet;
@@ -285,13 +285,15 @@ function bronze({sun=vector(.876,.065,.477),clock=new T.Uniform(0)}){
         normal=normalize(normal-gradient);`)
       .replace('#include <opaque_fragment>',`// Glancing light off the rough cast, only towards the dawn.
         vec3 keyDir=normalize(mat3(viewMatrix)*castSun);
-        float backlight=smoothstep(.945,.9995,-dot(geometryViewDir,keyDir));
+        float beam=smoothstep(-.00465,.008,castSun.y);
+        float backlight=beam*smoothstep(.945,.9995,-dot(geometryViewDir,keyDir));
         float grazing=pow(1.-saturate(dot(normal,geometryViewDir)),4.25);
         float edge=backlight*grazing*smoothstep(-.365,.072,dot(normal,keyDir));
         // Light scattered in the last few metres veils the silhouette close to the sun.
-        float veil=exp(-32.*length(geometryViewDir+keyDir));
+        float veil=beam*exp(-32.*length(geometryViewDir+keyDir));
         outgoingLight+=vec3(.008,.009,.011)*backlight*(1.+.41*bloom+.35*grain);
-        outgoingLight+=vec3(.093,.042,.011)*veil+vec3(.74,.308,.053)*edge*(1.+grain+.67*wet);
+        vec3 tint=mix(vec3(1.,.416,.079),vec3(1.,.86,.72),smoothstep(.05,.32,castSun.y));
+        outgoingLight+=tint*(.093*veil+.74*edge*(1.+grain+.67*wet));
         #include <opaque_fragment>`)
   }
   mat.addEventListener('dispose',()=>noise.dispose())

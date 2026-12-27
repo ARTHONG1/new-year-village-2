@@ -14,6 +14,8 @@ try{for(const [name,width,height] of [['pc',1440,810],['phone',390,844],['wide',
  const mobile=name!=='pc';if(mobile&&mode==='film')break
  const page=await browser.newPage({viewport:{width,height},deviceScaleFactor:mobile?3:1,isMobile:mobile,hasTouch:mobile}),issues=[],requests=[]
  page.on('pageerror',e=>issues.push(e.message));page.on('console',m=>{if(['warning','error'].includes(m.type()))issues.push(m.text())});page.on('request',r=>requests.push(r.url()))
+ // Fixed only in this browser test. The public site always reads its clock.
+ await page.clock.setFixedTime(new Date('2027-01-01T07:47:00+09:00'))
  await page.goto(url);await page.waitForFunction(()=>window.__homi?.frames>15)
  if(mode==='film'){
   mkdirSync(out+'/frames',{recursive:true});await page.waitForFunction(()=>+getComputedStyle(document.querySelector('small')).opacity===0)
@@ -32,22 +34,34 @@ try{for(const [name,width,height] of [['pc',1440,810],['phone',390,844],['wide',
   scene.traverse(o=>{if(o.geometry&&o.visible){const g=o.geometry;objects.push([o.name||o.material.type,(g.index?.count??g.attributes.position.count)/3*(o.count??1)])}})
   objects.sort((a,b)=>b[1]-a[1]);const tests={}
   const w=r.domElement.width,b=r.domElement.height
+  // Read every patch together in the scene callback. A separate RAF can land
+  // after composition on mobile, when WebGL is allowed to clear its buffer.
+  const capture=regions=>new Promise((resolve,reject)=>{
+   const original=scene.onAfterRender
+   scene.onAfterRender=function(...args){
+    original.apply(this,args);scene.onAfterRender=original
+    try{
+     if(w!==gl.drawingBufferWidth||b!==gl.drawingBufferHeight)throw Error('resolution changed; rerun after stabilisation')
+     for(const q of regions)gl.readPixels(...q.bb,gl.RGBA,gl.UNSIGNED_BYTE,q.rgba)
+     resolve()
+    }catch(e){reject(e)}
+   }
+  })
   const sample=async (kind,boxes,fov)=>{
    let previous=[],older=[];const reports=[]
-   const regions=boxes.map(([label,x,y,w0,h0])=>{const bb=[Math.round(x*w),Math.round((1-y-h0)*b),Math.round(w0*w),Math.round(h0*b)];return {label,bb,count:0,changed:0,mod:0,hist:new Uint32Array(256),flash:0,sums:[]}})
+   const regions=boxes.map(([label,x,y,w0,h0])=>{const bb=[Math.round(x*w),Math.round((1-y-h0)*b),Math.round(w0*w),Math.round(h0*b)];return {label,bb,rgba:new Uint8Array(bb[2]*bb[3]*4),count:0,changed:0,mod:0,hist:new Uint32Array(256),flash:0,sums:[]}})
    for(let i=0;i<48;i++){
-    h.review(fov,4+i/fps);await stamp()
-    if(w!==r.domElement.width||b!==r.domElement.height)throw Error('resolution changed; rerun after stabilisation')
+    h.review(fov,4+i/fps);await capture(regions)
     const next=[]
     for(const [j,q] of regions.entries()){
-     const n=q.bb[2]*q.bb[3],rgba=new Uint8Array(n*4),luma=new Uint8Array(n)
-     gl.readPixels(...q.bb,gl.RGBA,gl.UNSIGNED_BYTE,rgba)
+     const n=q.bb[2]*q.bb[3],rgba=q.rgba,luma=new Uint8Array(n)
      let sum=0
      for(let k=0;k<n;k++){
       const y=(rgba[k*4]*54+rgba[k*4+1]*183+rgba[k*4+2]*19)>>8;luma[k]=y;sum+=y
       if(i){const d=y-previous[j][k];q.count++;q.mod+=Math.abs(d);q.hist[Math.abs(d)]++;if(Math.abs(d)>60)q.changed++
        if(i>1&&Math.abs(d)>80&&Math.abs(y-older[j][k])<22)q.flash++}
      }
+     if(!sum)throw Error(`blank ${q.label} frame ${i}`)
      q.sums.push(sum/n);next.push(luma)
     }
     older=previous;previous=next
@@ -57,14 +71,14 @@ try{for(const [name,width,height] of [['pc',1440,810],['phone',390,844],['wide',
    tests[kind]=reports
   }
   const horizon=.5+.018/(2*Math.tan(lens*Math.PI/360))
-  await sample('hand',[['sky',.08,.12,.21,.08],['distant',.02,horizon+.012,.16,.03],['mid',.04,horizon+.075,.13,.074],['gold',.36,lens===36?.684:.835,.28,.128]],lens)
+  await sample('hand',[['sky',.08,.12,.21,.08],['distant',.02,horizon+.012,.16,.03],['mid',.04,horizon+.075,.13,.074],['gold',sun4[0]/width-.14,lens===36?.684:.835,.28,.128]],lens)
   const bird=scene.children.find(o=>o.isSkinnedMesh),positions=[]
   for(const t of [4,6.65,10.5,19.5,95,360]){h.review(lens,t);await stamp();positions.push([t,project(),bird?.position.toArray()])}
   Object.assign(h.p,{x:80.6,z:-12,yaw:.38,pitch:-.35});h.review(lens===36?64:54,4);await stamp();await stamp()
   await sample('shore',[['breakers',.23,.41,.41,.18]],lens===36?64:54)
   return {fps,lens,sun4,positions,tests,objects:objects.slice(0,12),webglError:gl.getError()}
  },{mobile,width,height})
- assert(result.tests.hand[1].meanDelta>.01);assert(result.tests.shore[0].meanDelta>.1);assert.equal(result.webglError,0);assert(!issues.length,issues.join(';'));assert(requests.every(u=>u.startsWith(url)))
+ assert(result.tests.hand[0].maxAverageSwing<1,'sky flicker at fixed time');assert(result.tests.hand[1].oneFramePulsePercent<.1,'distant water pulse');assert(result.tests.hand[1].meanDelta>.01);assert(result.tests.shore[0].meanDelta>.1);assert.equal(result.webglError,0);assert(!issues.length,issues.join(';'));assert(requests.every(u=>u.startsWith(url)))
  console.log(name,result.sun4,result.tests.hand.map(q=>[q.zone,q.meanDelta,q.p99,q.maxAverageSwing,q.oneFramePulsePercent]),result.tests.shore[0].meanDelta)
  data.push({name,...result,issues,requests});await page.close()
 }}finally{await browser.close();if(mode!=='film')writeFileSync(out+'/motion.json',JSON.stringify(data,null,2))}

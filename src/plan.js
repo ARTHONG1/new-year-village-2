@@ -6,6 +6,13 @@ export const piers=[[104,-77,146,-77],[146,-77,170.5,-64.7]]
 export const decks=[[146,-77,4.35],[170.5,-64.7,6.5]]
 // A real spot in the opening between railings, looking through the fingers.
 export const start={x:78.8,z:-20.16,yaw:.499,pitch:.018}
+// The azimuth of first light moves by about 60 degrees through the year.
+// Choose a real spot on the existing seafront only on entry. Leave enough
+// clearance to see the first limb beside the palm, including in portrait.
+export function sunriseView(yaw){
+ const z=Math.min(31,1.79-(120.77-start.x)*Math.tan(yaw-.081))
+ return {...start,z,yaw:yaw-.041}
+}
 export function distance(x,z,[a,b,c,d]){
  const u=c-a,v=d-b,t=Math.max(0,Math.min(1,((x-a)*u+(z-b)*v)/(u*u+v*v)))
  return Math.hypot(x-a-u*t,z-b-v*t)

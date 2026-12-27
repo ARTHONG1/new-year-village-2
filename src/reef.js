@@ -47,7 +47,8 @@ function intertidal(clock,rand){
     vec2 fissure=(1.-smoothstep(vec2(.014),vec2(.054)+pixel,line))/(1.+12.*pixel);
     float vein=max(fissure.x,fissure.y*.66)*smoothstep(-.37,.08,crust+oxide);
     float elevation=rP.y+2.7+.45*oxide+.136*crust+.083*grit;
-    float runup=.116*sin(screeTime*1.58+rP.x*.23+rP.z*.12)+.084*cos(screeTime*2.1-rP.z*.26);
+    float cycle=screeTime*(6.2831853/2400.);
+    float runup=.116*sin(cycle*604.+rP.x*.23+rP.z*.12)+.084*cos(cycle*802.-rP.z*.26);
     float wet=1.-smoothstep(.09,.79,elevation-runup);
     float weed=wet*smoothstep(.02,.43,oxide+.65*crust+grit*.49);
     float seams=.29*oxide+.35*crust+.47*grit+.55*salt;
