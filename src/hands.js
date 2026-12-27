@@ -57,7 +57,7 @@ const digits=[
   [[-.78,6.04,-.43],[-1.04,7.09,-.1],[-1.14,7.78,.43],[-1.07,8.12,1.12]],
   [[.22,6.15,-.56],[.19,7.34,-.31],[.12,8.12,.23],[.04,8.53,.95]],
   [[1.2,6.08,-.31],[1.55,7.11,-.03],[1.71,7.74,.55],[1.65,8.04,1.26]],
-  [[1.3,4.51,-.01],[2.03,5.18,.65],[2.43,5.98,1.22],[2.35,6.76,1.65]]
+  [[2.2,4.13,.1],[2.35,5.14,.68],[2.43,5.98,1.22],[2.35,6.76,1.65]]
 ]
 const rings=[[.135,1.04],[.29,.94],[.425,1.02],[.55,.895],[.705,.92],[.805,.88],[.912,.795],[.981,.53]]
 const widths=[.391,.449,.477,.467,.556]
@@ -201,7 +201,9 @@ function sculpture(sea,low){
     const k=3*i,x=pos[k],y=pos[k+1],z=pos[k+2]
     const [depth,fold]=relief(x,y,z,points[2*k+3],points[2*k+4],points[2*k+5])
     const mottling=sin(4*x+3*y+sin(8*z))*sin(5*z-4*y)+.52*cos(11*x+9*y)*sin(12*z+3*x)
-    const d=(depth+.012*mottling+.004*sin(27*x+11*z)*cos(21*y-7*z))*smooth(.06,.4,y)
+    // Fade displacement inside the narrow return of each web.
+    const web=smooth(5.25,5.62,y)*(1-smooth(.025,.13,points[2*k+3]))
+    const d=(depth+.012*mottling+.004*sin(27*x+11*z)*cos(21*y-7*z))*smooth(.06,.4,y)*(1-web)
     // Shorter forearm on the plaza casting; retain full palm proportions.
     const width=sea?1:.758
     pos[k]=(sea?-1:1)*width*(z+d*normal[k+2])
