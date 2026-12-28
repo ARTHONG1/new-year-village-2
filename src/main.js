@@ -14,6 +14,7 @@ import {fitting} from './avatar.js'
 import {social} from './social.js'
 import {adaptive} from './quality.js'
 import {entry as incoming,gifts,unavailable} from './gifts.js'
+import {doors} from './four/doors.js'
 const transfer=incoming()
 const canvas=document.querySelector('canvas'),message=document.querySelector('main')
 const coarse=matchMedia('(pointer: coarse)').matches
@@ -62,7 +63,7 @@ function run(){
   if(fov!==camera.fov){camera.fov=fov;camera.updateProjectionMatrix()}
  }
  function resize(){
-  if(crafting)return
+  if(crafting||document.body.classList.contains('inRoom'))return
   const w=innerWidth,h=innerHeight;if(!w||!h)return
   camera.aspect=w/h;const portrait=T.MathUtils.smoothstep(1.2-w/h,0,.65)
   lens=21+15*portrait;walking=54+10*portrait;project();camera.updateProjectionMatrix()
@@ -74,10 +75,11 @@ function run(){
  document.addEventListener('visibilitychange',resume);addEventListener('pageshow',resume)
  canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();paused=true;walker.clear();message.textContent='그래픽 연결을 복구하는 중입니다.'})
  canvas.addEventListener('webglcontextrestored',()=>{mirror.reset();resize();warmAfter=frames+1;paused=false;resume();message.textContent=''})
- const giftTick=gifts({walker,view,square,renderer,scene,camera,low,transfer,getWide:()=>wide,setWide:v=>wide=v,
+ const workshop=gifts({walker,view,square,renderer,scene,camera,low,transfer,getWide:()=>wide,setWide:v=>wide=v,
   pause(){crafting=true;renderer.setAnimationLoop(null)},
   resume(){crafting=false;resize();resume();renderer.setAnimationLoop(frame)}
  })
+ const guide=doors({walker,view,square,renderer,scene,camera,workshop,low,resize,resume})
  function frame(now){
   if(crafting||paused||document.hidden)return
   // Only movement is integrated and clamped. Every rendered frame samples
@@ -87,14 +89,17 @@ function run(){
   wallTime=ms;syncLabels(ms)
   // Bounded, shared phase for short-period animation (float GPU uniforms).
   const t=manualTime??(ms%2400000)/1000
+  if(guide.busy(now))return
   walker.advance(dt)
   // A server-assigned spot beside a friend is not a look or walk input.
   if(walker.moved&&wide<1)wide=Math.min(1,wide+dt/.88)
   project();light.update(ms,t,scale,resync)
   view.follow(camera,light.sun,dt,now/1000);camera.updateMatrixWorld()
-  square.tick(camera,light.sun,dt,now,scale);giftTick(dt,t,now)
+  square.tick(camera,light.sun,dt,now,scale);workshop.tick(dt,t,now)
+  guide.tick(dt,t,complete)
   update(t,camera,scale);land(t,camera,scale);bird(t)
   probe(ms,resync,scale);mirror(now,scale);renderer.render(scene,camera)
+  if(guide.sun)guide.sun.finish()
   if(!frames){message.textContent='';document.body.classList.add('ready');document.querySelector('small').textContent=coarse?'왼쪽 패드로 이동 · 화면을 밀어 둘러보기':'W A S D 또는 방향키로 걷기　·　드래그로 둘러보기'}
   // The promenade, ocean, trees, both castings, actors and the collision
   // map are already live. Build the unseen inland districts one per frame,

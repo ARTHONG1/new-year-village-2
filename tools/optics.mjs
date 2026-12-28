@@ -13,7 +13,13 @@ assert.equal(new URL(url).origin,'http://127.0.0.1:5192')
 const out='.shots/optics/'+folder;mkdirSync(out,{recursive:true})
 const browser=await api().chromium.launch({channel:'chrome',args:['--enable-gpu','--ignore-gpu-blocklist']})
 const entry=readFileSync(site+'/index.html','utf8').match(/src="\.\/(coast(?:-[a-f0-9]+)?\.js)/)[1]
-const bytes=['index.html',entry].map(file=>{const b=readFileSync(site+'/'+file);return {file,uncompressed:b.length,gzip9:gzipSync(b,{level:9}).length}})
+// With splitting, count every static import, never the optional room modules.
+const initial=new Set(['index.html',entry])
+for(const name of initial)if(name.endsWith('.js')){
+ const code=readFileSync(site+'/'+name,'utf8')
+ for(const match of code.matchAll(/\b(?:from|import)\s*"\.\/(coast-[A-Z0-9]+\.js)"/g))initial.add(match[1])
+}
+const bytes=[...initial].map(file=>{const b=readFileSync(site+'/'+file);return {file,uncompressed:b.length,gzip9:gzipSync(b,{level:9}).length}})
 const time=s=>+new Date('2027-01-01T'+s+'+09:00'),dawn=time('07:44:58'),day=time('12:25:30'),night=time('20:10:00')
 const report={url,version:browser.version(),bytes,mode,profiles:[]}
 function write(){writeFileSync(out+'/profiles.json',JSON.stringify(report,null,2))}

@@ -122,16 +122,22 @@ export function gifts({walker,view,square,renderer,scene,camera,low,transfer,pau
   $('loom').hidden=true;$('waiting').hidden=false;$('retry').hidden=$('independent').hidden=!failed
   $('progress').textContent=failed?'공방이 늦어지고 있어요.':'걷던 자리를 기억했어요. 공방을 여는 중이에요.'
  }
- async function start(pick,initial){
+ async function start(pick,initial,silk){
   if(!studio.open){hold();if(!initial)step({id:'loading'})}
   const token=++generation;preset=pick;clearTimeout(slow);loading(false)
   slow=setTimeout(()=>{if(generation===token&&!editor)loading(true)},3000)
-  $('retry').onclick=()=>{attempt++;start(preset,initial)}
+  $('retry').onclick=()=>{attempt++;start(preset,initial,silk)}
   try{
    const {mount}=await import(kitURL+(attempt?'?retry='+attempt:''))
    if(token!==generation||!studio.open)return
    clearTimeout(slow);$('waiting').hidden=true;$('loom').hidden=false
    editor=mount(studioThree,root,{renderer,initial:initial?.id==='loading'?null:initial,preset,step,back,leave:leaveMenu,wear:n=>{if(unpack(n)){equip(n);leave()}}})
+   // Use the pinned workshop's own colour control only on a fresh slot.
+   // Never re-colour an existing draft or hand the reading to the editor.
+   if(!initial&&Number.isInteger(silk)){
+    const swatch=root.getElementById('simple-0')
+    if(swatch){swatch.value=String(silk);swatch.dispatchEvent(new Event('change'))}
+   }
    step(initial?.id==='preview'?initial:editor.state(),false)
   }catch{
    if(token!==generation)return
@@ -174,7 +180,10 @@ export function gifts({walker,view,square,renderer,scene,camera,low,transfer,pau
   wear=record.attached===true?record.wear:0;join(record.style);view.restore(record);walker.restore(record);setWide(record.wide)
   if(initial.editor&&Number.isInteger(initial.depth)&&initial.depth>0&&initial.depth<history.length){depth=initial.depth;start(0,initial.editor)}
  }
- return (dt,t,now)=>{
+ function syncWear(){
+  if(wear&&square.canShare&&square.shared!==wear&&!square.pending)square.publish(wear)
+ }
+ function tick(dt,t,now){
   if(!view.active)return
   const {x,z}=p
   const atShop=Math.hypot(x-23.95,z-42)<(near?3.6:3)&&z<45&&nav.valid(x,z)&&nav.sight(x,z,23.95-x,44.5-z)===1
@@ -186,6 +195,11 @@ export function gifts({walker,view,square,renderer,scene,camera,low,transfer,pau
   sign.tick(camera,dt,t)
   // Explicit attachment lasts until removed in this walk. A reconnect or
   // return from the workshop has a new socket lease; only send the swatch ID.
-  if(wear&&square.canShare&&square.shared!==wear&&!square.pending)square.publish(wear)
+  syncWear()
  }
+ return {tick,syncWear,save,make(i){
+  stop();closePanel()
+  if(!Number.isInteger(i)||i<0||i>4)return start()
+  start([10,5,5,2,2][i],null,[3,0,7,7,2][i])
+ }}
 }

@@ -6,6 +6,9 @@
     "build": "node tools/build.mjs",
     "bake": "\"$HOME/Library/VibeCoding/AgentTools/procedural-3d/.venv/bin/python\" tools/bake.py",
     "test": "node --test tools/test.mjs tools/room.test.mjs tools/near.test.mjs tools/batch.test.mjs tools/gate.test.mjs tools/avatar.test.mjs tools/wearable.test.mjs tools/quality.test.mjs && node tools/geometry.mjs && node tools/layout.mjs",
+    "test:four": "node --test tools/four-*.test.mjs",
+    "review:four": "node tools/four-review.mjs",
+    "bake:four": "\"$HOME/Library/VibeCoding/AgentTools/procedural-3d/.venv/bin/python\" tools/four-bake.py",
     "test:surge": "node tools/surge.mjs",
     "test:workshop": "node tools/loom.mjs",
     "review": "npm run build && node tools/review.mjs",
@@ -13,7 +16,9 @@
     "square": "npx wrangler@4.157.0 dev --local --config server/wrangler.toml --ip 127.0.0.1 --port 8787"
   },
   "devDependencies": {
+    "astronomy-engine": "2.1.19",
     "esbuild": "0.28.2",
+    "korean-lunar-calendar": "0.4.0",
     "three": "0.188.0",
     "ws": "8.21.0"
   }

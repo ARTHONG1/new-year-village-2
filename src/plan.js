@@ -42,6 +42,10 @@ export function navigation(){
  insert(0,0,5.55,5.55,true)
  const block=(x,z,w,d)=>insert(x,z,w*.5+.32,d*.5+.32,false)
  const round=(x,z,r)=>insert(x,z,r+.3,r+.3,true)
+ // The two freestanding fixtures, not their walk-up points. Both the
+ // local room validator and the walker consume this exact broad phase.
+ block(45,-51,1.35,1.35)
+ block(74,17,1.55,2.35)
  function valid(x,z){
   if(!inside(x,z,land)&&!piers.some(p=>distance(x,z,p)<1.48)&&!decks.some(([a,b,r])=>Math.hypot(x-a,z-b)<r-.38))return false
   return clear(x,z)
