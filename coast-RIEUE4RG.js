@@ -1,0 +1,1 @@
+var a="nyv2:passage:1";function i(e,t){if(t)try{sessionStorage.setItem(a,JSON.stringify([Date.now(),e.pathname+e.search,t.style,t.worn||0]))}catch{}}function p(e){try{let t=sessionStorage.getItem(a);if(sessionStorage.removeItem(a),!t)return;let[n,s,o,c]=JSON.parse(t),r=Date.now()-n;s===location.pathname+location.search&&r>=0&&r<3e4&&e.depart(o,c)}catch{}}export{i as a,p as b};
