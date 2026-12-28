@@ -92,3 +92,39 @@ SOFTWARE.
     LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
     OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
     SOFTWARE.
+
+Reference check only: StarTarot, tarot-rws-dataset 1.1.0, Copyright (c) 2026 StarTarot.
+https://doi.org/10.5281/zenodo.22917681
+https://github.com/StarTarotOnline/tarot-rws-dataset/tree/7f8ab42b62eef5d018536b8775010e3d6e61eb27
+Dataset selection, normalization, organization and documentation: CC BY 4.0
+https://creativecommons.org/licenses/by/4.0/
+Card identities, ranks and historical upright/reversed references were checked offline.
+No dataset or card illustrations were imported. The Korean readings, spread logic and
+exercises are original to 새해마을2; they are not translations or endorsed by StarTarot.
+Historical reference: A. E. Waite, The Pictorial Key to the Tarot, Part III, §§2–3 (1911).
+
+I Ching / Zhouyi — classical Chinese text (public domain) from iching-kit 0.1.0
+https://github.com/Ann1949/iching-kit/blob/6a32e5faa737b0d6facfcd571856fd8ae18d4439/src/data/classic.ts
+Reformatted for 새해마을2. Korean readings are original, not part of iching-kit.
+
+MIT License
+
+Copyright (c) 2026 I Ching Oracle (https://theichingoracle.com)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
