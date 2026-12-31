@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "three": "0.188.0",
-  "file": "workshop-25114cb3884c.js",
+  "file": "workshop-400472c00ed5.js",
   "files": {
-    "workshop-25114cb3884c.js": "25114cb3884cd004677b032919f3de9681815989f081ead5779c09dd7698a523",
+    "workshop-400472c00ed5.js": "400472c00ed5380a8386b64d9d74c7f97e3d14bbd43d4a09ef528f63ffca3e38",
     "src/emblem.js": "a64df9f1e3ead1212b73c3d73de14967b87648d582eb93c122bdb545987612b2",
     "src/lease.js": "e6da799004991d079050890d762bf5b4f55d90e4dd6f6eae013eef6b6a09b322",
     "src/fflate.LICENSE": "0a1df3a083d0c010560aa342e87959c8c1070e6fd54545741f083f22d0c8b551"
